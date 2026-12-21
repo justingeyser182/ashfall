@@ -107,7 +107,47 @@ addEventListener('keyup', e => down.delete(e.code));
 addEventListener('blur', () => down.clear());
 // Mouse: clicks, drags and holds are queued and handled on the fixed step.
 const mouse = { x: 0, y: 0, down: false, dx: 0, dy: 0, held: 0, moved: false, zoom: null, press: null, q: [] };
-function toLogical(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+// Pinch zoom, everywhere but inside the map (which has its own): two fingers zoom and pan the whole game,
+// ctrl + wheel on a desktop. The game still works in its own 1280 x 720 units: toLogical undoes the zoom.
+const view = { z: 1, x: 0, y: 0, ptrs: new Map(), pinch: null };
+const VIEW_RESET = { x: W - 132, y: 10, w: 122, h: 38 };
+const screenLogical = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; };
+function toLogical(e) { const p = screenLogical(e); return { x: view.x + p.x / view.z, y: view.y + p.y / view.z }; }
+function viewSet(z, x, y) {
+  view.z = Math.max(1, Math.min(4, z));
+  if (view.z < 1.03) view.z = 1;
+  view.x = Math.max(0, Math.min(W - W / view.z, x)); view.y = Math.max(0, Math.min(H - H / view.z, y));
+}
+function viewReset() { viewSet(1, 0, 0); }
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') return;
+  const p = screenLogical(e);
+  view.ptrs.set(e.pointerId, p);
+  if (view.ptrs.size !== 2) return;
+  const [a, b] = [...view.ptrs.values()];
+  if (scene === 'map' && typeof MAP_VIEW !== 'undefined' && [a, b].some(q => { const w = { x: view.x + q.x / view.z, y: view.y + q.y / view.z }; return inside(MAP_VIEW, w.x, w.y); })) return;
+  const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  view.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: view.z, wx: view.x + m.x / view.z, wy: view.y + m.y / view.z };
+  // the first finger's touch is now a pinch, not a tap, drag or hold
+  if (mouse.down) { mouse.down = false; mouse.q.push({ t: 'up', x: mouse.x, y: mouse.y, moved: true, zoomed: true }); mouse.zoom = null; }
+}, true);
+canvas.addEventListener('pointermove', e => {
+  if (!view.ptrs.has(e.pointerId)) return;
+  view.ptrs.set(e.pointerId, screenLogical(e));
+  const P = view.pinch; if (!P || view.ptrs.size < 2) return;
+  const [a, b] = [...view.ptrs.values()], m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const z = Math.max(1, Math.min(4, P.z * Math.hypot(a.x - b.x, a.y - b.y) / P.d));
+  viewSet(z, P.wx - m.x / z, P.wy - m.y / z);
+  mouse.down = false;
+}, true);
+const viewLift = e => { view.ptrs.delete(e.pointerId); if (view.ptrs.size < 2) view.pinch = null; };
+addEventListener('pointerup', viewLift, true); addEventListener('pointercancel', viewLift, true);
+canvas.addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const p = screenLogical(e), wx = view.x + p.x / view.z, wy = view.y + p.y / view.z, z = Math.max(1, Math.min(4, view.z * Math.exp(-e.deltaY * 0.01)));
+  viewSet(z, wx - p.x / z, wy - p.y / z);
+}, { passive: false });
 canvas.addEventListener('pointermove', e => {
   const p = toLogical(e); mouse.x = p.x; mouse.y = p.y;
   // a drag starts once the pointer moves 10 screen pixels, so a fingertip's wobble still counts as a hold
@@ -115,6 +155,8 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerdown', e => {
   startAudio(); if (e.button === 2) return;
+  if (view.z > 1) { const q = screenLogical(e); if (inside(VIEW_RESET, q.x, q.y)) { viewReset(); return; } }
+  if (view.pinch) return;
   const p = toLogical(e); Object.assign(mouse, { x: p.x, y: p.y, down: true, dx: p.x, dy: p.y, cx: e.clientX, cy: e.clientY, held: 0, moved: false, zoom: null });
   mouse.q.push({ t: 'down', x: p.x, y: p.y });
 });
@@ -1286,13 +1328,15 @@ function drawKit() {
 // Positions are metres on a flat projection: fine for two counties.
 const MLAT0 = 52.45, MX = 111320 * Math.cos(MLAT0 * Math.PI / 180), MY = 110570;
 const proj = (lat, lon) => [lon * MX, -lat * MY];
+const unproj = (x, y) => [-y / MY, x / MX];
 const MAP_VIEW = { x: 16, y: 84, w: 904, h: 560 };
 const MAP_BTN = { back: { x: 16, y: 656, w: 130, h: 52 }, zin: { x: 862, y: 96, w: 46, h: 46 }, zout: { x: 862, y: 148, w: 46, h: 46 },
-  fit: { x: 806, y: 96, w: 50, h: 46 }, claim: { x: 960, y: 590, w: 296, h: 54 } };
+  fit: { x: 806, y: 96, w: 50, h: 46 }, claim: { x: 960, y: 590, w: 296, h: 54 }, scout: { x: 960, y: 528, w: 296, h: 50 },
+  me: { x: 750, y: 96, w: 50, h: 46 } };
 const KIND_LABEL = { village: 'Village', town: 'Town', fort: 'Ruin', rail: 'Rail halt', air: 'Airstrip', beacon: 'Beacon', wild: 'Wild ground', spot: 'Landmark' };
 const KIND_COL = { village: '#efe3c6', town: '#fff3dc', fort: '#d9682b', rail: '#9aa0a2', air: '#7fd0ff', beacon: '#ffe14a', wild: '#8fe33a', spot: '#e86ad9' };
 const LANDMARK = new Set(['fort', 'rail', 'air', 'beacon', 'wild', 'spot']);
-const wl = { data: null, st: null, view: null, sel: null, pick: null, tab: 'week', msg: '', busy: false, routes: [], regionImg: null, fog: null, loading: false };
+const wl = { data: null, st: null, view: null, sel: null, pick: null, trip: null, anim: null, tab: 'week', msg: '', busy: false, routes: [], trips: [], regionImg: null, fog: null, loading: false };
 const MAP_TAB = { week: { x: 944, y: 92, w: 154, h: 34 }, regions: { x: 1106, y: 92, w: 154, h: 34 } };
 const regionRow = i => ({ x: 944, y: 146 + i * 30 - 14, w: 320, h: 28 });
 const foeName = id => (D.leaderById[id] || { name: id }).name;
@@ -1313,14 +1357,81 @@ function decodePoly(s) {
 // Villages a route's cleared fog has uncovered (found or not), worked out once per route load.
 function setRoutes(routes) {
   wl.routes = routes.map(r => ({ ...r, pts: decodePoly(r.poly) }));
+  wl.trips = ((wl.st && wl.st.trips) || []).map(r => ({ ...r, pts: decodePoly(r.poly) }));
   const r2 = fogM() ** 2, near = new Set();
-  const pts = wl.routes.flatMap(r => r.pts);
+  const pts = wl.routes.concat(wl.trips).flatMap(r => r.pts);
   if (wl.data && pts.length) {
     const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), pad = fogM();
     const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
     for (const p of wl.data.list) if (p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1 && pts.some(q => (q[0] - p.x) ** 2 + (q[1] - p.y) ** 2 < r2)) near.add(p.id);
   }
   wl.cleared = near;
+}
+// ---- Real roads (OpenStreetMap, via Overture Maps): main roads at once, the rest in tiles as you zoom ----
+// Class codes follow roads/z0.json "classes". [width at street zoom, colour, dashed, ink casing]
+const ROAD_STYLE = [[9, '#d9682b', 0, 1], [8, '#e0873a', 0, 1], [7, '#eab04a', 0, 1], [6, '#f0cc6a', 0, 1], [5, '#f6ead0', 0, 1],
+  [4, '#f6ead0', 0, 1], [3.5, '#efe3c6', 0, 1], [3.5, '#efe3c6', 0, 1], [2.2, '#e5d7b6', 0, 0], [3, '#e9d3c0', 0, 1],
+  [2.2, '#7a5530', 1, 0], [2.2, '#6f8a3a', 1, 0], [2, '#3a8ab0', 1, 0], [1.8, '#8a4a3a', 1, 0], [1.8, '#7a5530', 1, 0], [1.8, '#8a4a3a', 1, 0], [2, '#d8c8a8', 0, 0]];
+const ROAD_ORDER = [16, 15, 14, 13, 12, 11, 10, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0];
+const rd = { meta: null, z0: null, tiles: new Map(), cache: null, key: '' };
+function roadLines(obj) {
+  const out = {};
+  for (const [c, list] of Object.entries(obj.c)) out[c] = list.map(s => { const pts = decodePoly(s), a = new Float32Array(pts.length * 2); pts.forEach((q, i) => { a[2 * i] = q[0]; a[2 * i + 1] = q[1]; }); return a; });
+  return out;
+}
+async function loadRoads() {
+  if (rd.meta) return;
+  rd.meta = { loading: true };
+  try { const m = await (await fetch('roads/z0.json')).json(); rd.meta = m; rd.z0 = roadLines(m); }
+  catch (e) { rd.meta = { failed: true }; }
+}
+function roadTile(z, key) {
+  const k = z + ':' + key;
+  if (!rd.tiles.has(k)) {
+    rd.tiles.set(k, null);
+    fetch(`roads/z${z}_${key}.json`).then(r => r.json()).then(o => { rd.tiles.set(k, roadLines(o)); rd.key = ''; }).catch(() => {});
+  }
+  return rd.tiles.get(k);
+}
+// The levels and tiles a view needs: minor roads from about 1 km = 15 px, paths from 1 km = 60 px.
+function roadLayers(v) {
+  const m = rd.meta; if (!m || !m.tiles) return [];
+  const layers = [rd.z0];
+  const [la1, lo0] = unproj(...toWorld(MAP_VIEW.x, MAP_VIEW.y)), [la0, lo1] = unproj(...toWorld(MAP_VIEW.x + MAP_VIEW.w, MAP_VIEW.y + MAP_VIEW.h));
+  for (const [z, min] of [[1, 0.015], [2, 0.06]]) {
+    if (v.s < min) continue;
+    const T = m.tiles[z], have = new Set(T.keys);
+    for (let i = Math.floor((lo0 - m.bbox[0]) / T.w) - 1; i <= Math.floor((lo1 - m.bbox[0]) / T.w) + 1; i++)
+      for (let j = Math.floor((la0 - m.bbox[1]) / T.h) - 1; j <= Math.floor((la1 - m.bbox[1]) / T.h) + 1; j++) {
+        if (!have.has(i + '_' + j)) continue;
+        const t = roadTile(z, i + '_' + j); if (t) layers.push(t);
+      }
+  }
+  return layers;
+}
+// Roads go on their own canvas, redrawn only when the view or the loaded tiles change.
+function drawRoads(g) {
+  const v = wl.view, V = MAP_VIEW; if (!rd.z0) { loadRoads(); return; }
+  const layers = roadLayers(v), key = `${v.cx.toFixed(1)},${v.cy.toFixed(1)},${v.s.toFixed(5)},${layers.length},${devicePixelRatio},${view.z}`;
+  const r = (devicePixelRatio || 1) * viewScale * view.z;
+  if (!rd.cache) rd.cache = document.createElement('canvas');
+  const c = rd.cache;
+  if (rd.key !== key) {
+    rd.key = key;
+    c.width = Math.round(V.w * r); c.height = Math.round(V.h * r);
+    const q = c.getContext('2d'); q.setTransform(r, 0, 0, r, 0, 0); q.lineCap = 'round'; q.lineJoin = 'round';
+    const k = Math.max(0.25, Math.min(1.6, v.s * 3.2)), ox = V.x + V.w / 2 - v.cx * v.s - V.x, oy = V.y + V.h / 2 - v.cy * v.s - V.y;
+    const trace = (cls) => { q.beginPath(); for (const L of layers) for (const a of L[cls] || []) { q.moveTo(a[0] * v.s + ox, a[1] * v.s + oy); for (let i = 2; i < a.length; i += 2) q.lineTo(a[i] * v.s + ox, a[i + 1] * v.s + oy); } };
+    for (const pass of [0, 1]) for (const cls of ROAD_ORDER) {
+      const [w, col, dash, casing] = ROAD_STYLE[cls], far = cls <= 3 ? Math.max(1.2, w * k) : Math.max(0.8, w * k);
+      if (pass === 0 && !casing) continue;
+      trace(cls);
+      if (pass === 0) { q.setLineDash([]); q.strokeStyle = A.INK; q.lineWidth = far + Math.max(1.2, 2.4 * k); q.stroke(); }
+      else { q.setLineDash(dash ? [far * 2.2, far * 1.8] : []); q.strokeStyle = col; q.lineWidth = far; q.stroke(); }
+    }
+    q.setLineDash([]);
+  }
+  g.drawImage(c, V.x, V.y, V.w, V.h);
 }
 async function loadMap() {
   if (wl.loading) return; wl.loading = true;
@@ -1333,14 +1444,14 @@ async function loadMap() {
       d.landP = d.land.map(l => ({ home: l.home, pts: l.ring.map(([lo, la]) => proj(la, lo)) }));
       d.roadP = d.roads.map(r => r.line.map(([lo, la]) => proj(la, lo)));
       d.regions.forEach(r => { [r.x, r.y] = proj(r.lat, r.lon); });
-      wl.data = d; wl.regionImg = regionRaster(d);
+      wl.data = d; wl.regionImg = regionRaster(d); loadRoads();
       if (!wl.view) mapFit();
     }
     if (live.on) { wl.st = await api('api/map'); setRoutes(wl.st.routes); if (!wl.fitted) { mapFit(); wl.fitted = true; } }
   } catch (e) { wl.msg = 'Map: ' + e.message; }
   wl.loading = false;
 }
-function goMap() { wl.sel = null; wl.pick = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
+function goMap() { wl.sel = null; wl.pick = null; wl.trip = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
 // Each region's colour on a coarse grid, drawn under the land clip.
 function regionRaster(d) {
   const [lo0, la0, lo1, la1] = d.bbox, cw = 240, ch = 200, c = document.createElement('canvas');
@@ -1367,7 +1478,7 @@ function mapFit() {
   const s = Math.min(MAP_VIEW.w / Math.max(4000, (x1 - x0) * 1.4), MAP_VIEW.h / Math.max(4000, (y1 - y0) * 1.4));
   wl.view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s };
 }
-const MIN_S = 0.0025, MAX_S = 0.4; // whole of both counties .. a few streets
+const MIN_S = 0.0025, MAX_S = 1.2; // whole of both counties .. a few streets
 function mapZoom(f, sx = MAP_VIEW.x + MAP_VIEW.w / 2, sy = MAP_VIEW.y + MAP_VIEW.h / 2) {
   const v = wl.view; if (!v) return;
   const [mx, my] = toWorld(sx, sy), s = Math.max(MIN_S, Math.min(MAX_S, v.s * f));
@@ -1405,17 +1516,28 @@ function mapTap(x, y) {
   if (inside(MAP_BTN.zin, x, y)) { mapZoom(1.6); return; }
   if (inside(MAP_BTN.zout, x, y)) { mapZoom(1 / 1.6); return; }
   if (inside(MAP_BTN.fit, x, y)) { mapFit(); return; }
+  if (wl.trip) { if (inside(MAP_BTN.claim, x, y)) { goTrip(); return; } if (x > 930) return; }
+  const canTravel = live.on && wl.st && wl.st.travel && wl.st.travel.on;
+  if (canTravel && (wl.sel || (wl.pick && ['cache', 'raid'].includes(wl.pick.t))) && inside(MAP_BTN.scout, x, y)) {
+    if (wl.sel) planTrip({ place: wl.sel, at: [wl.sel.x, wl.sel.y] });
+    else if (wl.pick.t === 'cache') { const c = wl.pick.c, [lat, lon] = c.found ? [c.lat, c.lon] : c.hint; planTrip({ at: proj(lat, lon), label: c.found ? `the cache near ${c.near}` : 'the cache circle' }); }
+    else { const sh = wl.st.raid.stronghold; if (sh) planTrip({ at: proj(sh.lat, sh.lon), label: sh.name.split(',')[0] }); }
+    sfx.click(); return;
+  }
+  if (inside(MAP_BTN.me, x, y) && wl.st && wl.st.scout) { const [px, py] = proj(...wl.st.scout); wl.view.cx = px; wl.view.cy = py; wl.view.s = Math.max(wl.view.s, 0.05); return; }
   if (wl.sel && inside(MAP_BTN.claim, x, y)) { mapClaim(wl.sel); return; }
   if (wl.pick && inside(MAP_BTN.claim, x, y)) { pickAct(wl.pick); return; }
   const st = wl.st;
-  if (!wl.sel && !wl.pick && st) {
+  if (!wl.sel && !wl.pick && !wl.trip && st) {
     for (const k of ['week', 'regions']) if (inside(MAP_TAB[k], x, y)) { wl.tab = k; sfx.click(); return; }
     if (wl.tab === 'week' && inside(RAID_BTN, x, y)) { startFight('raid', null); return; }
     if (wl.tab === 'regions') for (let i = 0; i < st.regions.length; i++) if (inside(regionRow(i), x, y)) { wl.pick = { t: 'boss', r: i }; sfx.click(); return; }
   }
   if (!inside(MAP_VIEW, x, y) || !wl.data || !wl.view) { if (x > 930 && (wl.sel || wl.pick) && y < 140) { wl.sel = null; wl.pick = null; } return; }
+  if (wl.trip) { wl.trip = null; return; } // a tap on the map cancels a planned trip
   const pk = overlayAt(x, y);
   if (pk) { wl.pick = pk; wl.sel = null; wl.msg = ''; sfx.click(); return; }
+  const had = wl.sel || wl.pick;
   wl.pick = null;
   let best = null, bd = 22;
   for (const p of wl.data.list) {
@@ -1423,6 +1545,8 @@ function mapTap(x, y) {
     if (d < bd && (aboveFog(p) || (wl.view.s > 0.02 && cleared(p)))) { bd = d; best = p; }
   }
   wl.sel = best; wl.msg = ''; if (best) sfx.click();
+  // a tap on open ground, with nothing open: plan a trip there
+  if (!best && !had && canTravel) planTrip({ at: toWorld(x, y) });
 }
 async function mapClaim(p) {
   if (wl.busy || !live.on || isFound(p)) return;
@@ -1551,6 +1675,7 @@ function drawPick(X) {
   A.outlinedText(g, title.toUpperCase().slice(0, 26), X + 160, 118, 19, '#fff', 'center', FONT, A.INK, 4);
   lines.forEach((l, i) => body(l, X + 6, 154 + i * 24, 13, A.INK));
   if (act) button(MAP_BTN.claim, act, '#a8201a', actOn, actOn, 22);
+  if (st.travel && st.travel.on && (pk.t === 'cache' || (pk.t === 'raid' && st.raid.stronghold && !st.raid.stronghold.done))) button(MAP_BTN.scout, pk.t === 'raid' ? 'SCOUT THE STRONGHOLD' : 'SEND SCOUT HERE', TRIP_COL, true, false, 18);
   body('Tap the map to close', X + 6, 572, 12, '#5a4a3a');
 }
 function placeIcon(g, p, sx, sy, found, dim) {
@@ -1559,11 +1684,119 @@ function placeIcon(g, p, sx, sy, found, dim) {
   if (p.kind === 'town') { A.inkFill(g, () => { g.beginPath(); g.rect(sx - 7, sy - 7, 14, 14); }, col, 2.5); return; }
   A.inkFill(g, () => A.burstPath(g, sx, sy, found ? 11 : 9, found ? 7 : 6, 6, 0.2), col, 2.5);
 }
+// ---- The scout: real km in the wallet walk it along real roads ---------------------------------------
+const TRIP_COL = '#5ad1e6';
+function scoutAt() {
+  const st = wl.st; if (!st || !st.scout) return null;
+  const A_ = wl.anim;
+  if (A_) {
+    const f = Math.min(1, (performance.now() / 1000 - A_.t0) / A_.dur);
+    const i = f * (A_.cum[A_.cum.length - 1]); let k = 1; while (k < A_.cum.length - 1 && A_.cum[k] < i) k++;
+    const a = A_.pts[k - 1], b = A_.pts[k], s = (i - A_.cum[k - 1]) / ((A_.cum[k] - A_.cum[k - 1]) || 1);
+    if (f >= 1) wl.anim = null;
+    return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, f];
+  }
+  return [...proj(st.scout[0], st.scout[1]), 1];
+}
+function drawScoutLayer(g, path) {
+  const st = wl.st; if (!st || !st.travel || !st.travel.on) return;
+  const t = performance.now() / 1000, A_ = wl.anim;
+  for (const r of wl.trips) {
+    if (A_ && r.id === A_.id) continue;
+    g.beginPath(); path(r.pts); g.strokeStyle = A.INK; g.lineWidth = 6; g.stroke(); g.strokeStyle = TRIP_COL; g.lineWidth = 3; g.stroke();
+  }
+  const pre = wl.trip && wl.trip.pre;
+  if (pre && !A_) {
+    g.save(); g.beginPath(); path(pre.pts); g.strokeStyle = A.INK; g.lineWidth = 7; g.stroke();
+    g.setLineDash([10, 8]); g.lineDashOffset = -t * 30; g.strokeStyle = pre.afford ? '#ffe14a' : '#ff6a4a'; g.lineWidth = 4; g.stroke(); g.restore();
+  }
+  if (wl.trip) { const [x, y] = wl.trip.at, [sx, sy] = toScreen(x, y); g.save(); g.strokeStyle = '#ffe14a'; g.lineWidth = 3; g.beginPath(); g.arc(sx, sy, 10 + Math.sin(t * 6) * 2, 0, 7); g.stroke(); g.beginPath(); g.moveTo(sx - 5, sy); g.lineTo(sx + 5, sy); g.moveTo(sx, sy - 5); g.lineTo(sx, sy + 5); g.stroke(); g.restore(); }
+  const me = scoutAt(); if (!me) return;
+  if (A_) { // the trip draws itself in behind the scout
+    const n = A_.cum.findIndex(c => c >= (me[2] * A_.cum[A_.cum.length - 1])), pts = A_.pts.slice(0, Math.max(1, n)).concat([[me[0], me[1]]]);
+    g.beginPath(); path(pts); g.strokeStyle = A.INK; g.lineWidth = 6; g.stroke(); g.strokeStyle = TRIP_COL; g.lineWidth = 3; g.stroke();
+  }
+  const [sx, sy] = toScreen(me[0], me[1]), bob = A_ ? Math.abs(Math.sin(t * 14)) * 4 : Math.sin(t * 2.5) * 1.5;
+  g.save(); g.strokeStyle = TRIP_COL; g.globalAlpha = 0.5 + Math.sin(t * 3) * 0.3; g.lineWidth = 3; g.beginPath(); g.arc(sx, sy, 16 + (t * 12) % 10, 0, 7); g.stroke(); g.restore();
+  // a hooded scout on a pin
+  A.inkFill(g, () => { g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx - 9, sy - 20 - bob); g.lineTo(sx + 9, sy - 20 - bob); g.closePath(); }, '#3a6a7a', 2.5);
+  A.inkFill(g, () => { g.beginPath(); g.arc(sx, sy - 25 - bob, 7.5, 0, 7); }, '#efe3c6', 2.5);
+  A.inkFill(g, () => { g.beginPath(); g.arc(sx, sy - 27 - bob, 8.5, Math.PI * 1.05, Math.PI * 1.95); g.closePath(); }, TRIP_COL, 2);
+}
+function walletBadge() {
+  const st = wl.st; if (!st || !st.wallet || !st.travel || !st.travel.on) return;
+  A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(820, 14, 226, 58, 10); }, TRIP_COL, 4);
+  A.outlinedText(ctx, `${st.wallet.km.toFixed(1)} KM`, 933, 42, 26, '#fff', 'center', FONT, A.INK, 5);
+  A.outlinedText(ctx, 'IN YOUR WALLET', 933, 63, 11, '#fff', 'center', FONT, A.INK, 3);
+}
+function tripName(T) {
+  if (T.place) return T.place.hidden && !isFound(T.place) ? 'a hidden place' : T.place.name;
+  if (T.label) return T.label;
+  return 'this spot';
+}
+async function planTrip(T) {
+  wl.trip = { ...T, pre: null, err: '' }; wl.sel = null; wl.pick = null; wl.msg = '';
+  if (!live.on) { wl.trip.err = 'Travel needs the Home Assistant App'; return; }
+  const mine = wl.trip;
+  try {
+    const body = T.place ? { place: T.place.id } : (() => { const [lat, lon] = unproj(...T.at); return { lat, lon }; })();
+    const r = await api('api/travel/preview', body);
+    if (wl.trip !== mine) return;
+    mine.pre = { ...r, pts: decodePoly(r.poly) }; mine.body = body;
+    // bring the whole route into view
+    const xs = mine.pre.pts.map(q => q[0]), ys = mine.pre.pts.map(q => q[1]);
+    const [ax, ay] = toWorld(MAP_VIEW.x + 30, MAP_VIEW.y + 30), [bx, by] = toWorld(MAP_VIEW.x + MAP_VIEW.w - 30, MAP_VIEW.y + MAP_VIEW.h - 30);
+    if (Math.min(...xs) < ax || Math.max(...xs) > bx || Math.min(...ys) < ay || Math.max(...ys) > by) {
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      wl.view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s: Math.max(MIN_S, Math.min(MAX_S, Math.min(MAP_VIEW.w / ((x1 - x0) * 1.25 + 400), MAP_VIEW.h / ((y1 - y0) * 1.25 + 400)))) };
+    }
+  } catch (e) { if (wl.trip === mine) mine.err = e.message; }
+}
+async function goTrip() {
+  const T = wl.trip; if (!T || !T.pre || !T.pre.afford || wl.busy) return;
+  wl.busy = true;
+  try {
+    const r = await api('api/travel', T.body);
+    wl.st = r.map; liveSet(r.state);
+    const pts = T.pre.pts, cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    wl.anim = { id: r.trip.id, pts, cum, t0: performance.now() / 1000, dur: Math.max(1.6, Math.min(5, r.trip.km * 0.35)) };
+    setRoutes(r.map.routes);
+    wl.trip = null;
+    wl.msg = r.trip.caps ? `Scout walked ${r.trip.km.toFixed(1)} km: +${r.trip.caps} caps` + (r.trip.places.length ? ` (${r.trip.places.slice(0, 3).join(', ')}${r.trip.places.length > 3 ? '...' : ''})` : '') : `Scout walked ${r.trip.km.toFixed(1)} km`;
+    sfx.power();
+  } catch (e) { T.err = e.message; sfx.nope(); }
+  wl.busy = false;
+}
+function drawTrip(X) {
+  const g = ctx, T = wl.trip, st = wl.st, P = T.pre;
+  A.outlinedText(g, 'SEND YOUR SCOUT', X + 160, 118, 21, '#fff', 'center', FONT, A.INK, 4);
+  body(`To ${tripName(T)}`.slice(0, 40), X + 6, 152, 15, A.INK);
+  if (T.err) { const words = T.err.split(' '); let line = '', y = 186; for (const w of words) { if ((line + w).length > 38) { body(line, X + 6, y, 13, '#a8201a'); y += 20; line = ''; } line += w + ' '; } body(line, X + 6, y, 13, '#a8201a'); }
+  else if (!P) body('Finding the way along the roads...', X + 6, 186, 13, '#5a4a3a');
+  else {
+    body(`Along real roads: ${P.km.toFixed(1)} km`, X + 6, 182, 15, A.INK);
+    if (P.paths_km > 0.05) body(`(${P.paths_km.toFixed(1)} km of it on tracks and paths)`, X + 6, 202, 12, '#5a4a3a');
+    body(`Wallet ${P.wallet.km.toFixed(1)} km`, X + 6, 228, 14, A.INK);
+    body(P.afford ? `${(P.wallet.km - P.km).toFixed(1)} km left after` : `Short by ${(P.km - P.wallet.km).toFixed(1)} km: run it for real`, X + 312, 228, 14, P.afford ? '#3aa040' : '#a8201a', 'right');
+    body('ON THE WAY', X + 6, 262, 14, A.INK);
+    const loot = P.places.map(q => q.hidden ? '? a hidden place' : `${q.name} (${KIND_LABEL[q.kind] || q.kind})`);
+    if (P.caches) loot.push(`${P.caches} treasure cache${P.caches > 1 ? 's' : ''}`);
+    if (P.stronghold) loot.push('the raid stronghold: 50 caps');
+    if (!loot.length) body('Nothing new: the way is already found', X + 6, 286, 13, '#5a4a3a');
+    loot.slice(0, 9).forEach((l, i) => body(l.slice(0, 40), X + 6, 286 + i * 21, 13, '#2a5a6a'));
+    if (loot.length > 9) body(`and ${loot.length - 9} more`, X + 6, 286 + 9 * 21, 13, '#5a4a3a');
+    button(MAP_BTN.claim, wl.busy ? 'WALKING...' : P.afford ? `GO: ${P.km.toFixed(1)} KM` : 'NOT ENOUGH KM', TRIP_COL, P.afford && !wl.busy, P.afford, 21);
+  }
+  body('Real runs fill the wallet. Back-road and', X + 6, 538, 11, '#5a4a3a');
+  body('new-ground caps stay real-run only.', X + 6, 554, 11, '#5a4a3a');
+  body('Tap the map to cancel', X + 6, 572, 12, '#5a4a3a');
+}
 function drawMap() {
   const g = ctx, d = wl.data, V = MAP_VIEW;
   ctx.drawImage(A.paper(W, H), 0, 0, W, H);
   A.outlinedText(g, 'THE WASTELAND', 330, 50, 44, '#fff3dc', 'center', FONT, A.INK, 8);
-  if (live.on) capsBadge();
+  if (live.on) { capsBadge(); walletBadge(); }
   A.inkFill(g, () => { g.beginPath(); g.roundRect(V.x - 4, V.y - 4, V.w + 8, V.h + 8, 12); }, '#2d4a52', 4);
   if (!d || !wl.view) { A.outlinedText(g, wl.msg || 'Loading the map...', V.x + V.w / 2, V.y + V.h / 2, 24, '#fff3dc', 'center', FONT, A.INK, 4); return drawMapSide(); }
   const v = wl.view, path = pts => { pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? g.lineTo(sx, sy) : g.moveTo(sx, sy); }); };
@@ -1575,8 +1808,7 @@ function drawMap() {
   const R = wl.regionImg, [rx0, ry0] = toScreen(R.x0, R.y0), [rx1, ry1] = toScreen(R.x1, R.y1);
   g.globalAlpha = 0.33; g.imageSmoothingEnabled = false; g.drawImage(R.c, rx0, ry0, rx1 - rx0, ry1 - ry0); g.imageSmoothingEnabled = true; g.globalAlpha = 1;
   g.restore();
-  g.strokeStyle = 'rgba(70,50,35,0.75)'; g.lineWidth = Math.max(1.5, Math.min(5, v.s * 120)); g.lineCap = 'round'; g.lineJoin = 'round';
-  for (const r of d.roadP) { g.beginPath(); path(r); g.stroke(); }
+  drawRoads(g);
   // places under the fog
   if (v.s > 0.006) for (const p of d.list) if (!aboveFog(p) && cleared(p)) { const [sx, sy] = toScreen(p.x, p.y); if (sx > V.x - 10 && sx < V.x + V.w + 10 && sy > V.y - 10 && sy < V.y + V.h + 10) placeIcon(g, p, sx, sy, false, false); }
   // the fog, cleared along routes and around finds
@@ -1587,12 +1819,13 @@ function drawMap() {
   fg.globalCompositeOperation = 'destination-out'; fg.lineCap = 'round'; fg.lineJoin = 'round';
   fg.shadowColor = '#000'; fg.shadowBlur = 18; fg.strokeStyle = '#000'; fg.fillStyle = '#000';
   fg.lineWidth = Math.max(6, fogM() * 2 * v.s);
-  for (const r of wl.routes) { fg.beginPath(); r.pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? fg.lineTo(sx - V.x, sy - V.y) : fg.moveTo(sx - V.x, sy - V.y); }); fg.stroke(); }
+  for (const r of wl.routes.concat(wl.trips)) { fg.beginPath(); r.pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? fg.lineTo(sx - V.x, sy - V.y) : fg.moveTo(sx - V.x, sy - V.y); }); fg.stroke(); }
   if (wl.st) for (const id of Object.keys(wl.st.found)) { const p = d.byId.get(+id); if (!p) continue; const [sx, sy] = toScreen(p.x, p.y); fg.beginPath(); fg.arc(sx - V.x, sy - V.y, Math.max(8, (wl.st.radius_m[p.kind] || 200) * v.s), 0, 7); fg.fill(); }
   g.drawImage(wl.fog, V.x, V.y);
   // your routes
   g.lineCap = 'round'; g.lineJoin = 'round';
   for (const r of wl.routes) { g.beginPath(); path(r.pts); g.strokeStyle = A.INK; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#f2a020'; g.lineWidth = 3; g.stroke(); }
+  drawScoutLayer(g, path);
   // places above the fog
   const t = performance.now() / 1000, far = v.s < 0.008, labels = [];
   const label = (s, x, y, size, col) => { // skip a label that would overlap one already drawn
@@ -1637,19 +1870,22 @@ function drawMap() {
   A.inkFill(g, () => { g.beginPath(); g.rect(V.x + 14, V.y + V.h - 24, bw, 8); }, '#fff3dc', 2);
   A.outlinedText(g, `${km} KM`, V.x + 14 + bw / 2, V.y + V.h - 34, 12, '#fff3dc', 'center', FONT, A.INK, 3);
   button(MAP_BTN.zin, '+', '#6a5a4a', true, false, 26); button(MAP_BTN.zout, '-', '#6a5a4a', true, false, 26); button(MAP_BTN.fit, 'FIT', '#6a5a4a', true, false, 14);
+  if (wl.st && wl.st.travel && wl.st.travel.on) button(MAP_BTN.me, 'ME', TRIP_COL, true, false, 14);
   drawMapSide();
 }
 function drawMapSide() {
   const g = ctx, st = wl.st, d = wl.data, X = 944;
   A.inkFill(g, () => { g.beginPath(); g.roundRect(X - 8, 84, 336, 566, 12); }, '#efe3c6', 4);
   button(MAP_BTN.back, 'BACK', '#6a5a4a', true, false, 22);
-  A.outlinedText(g, 'Drag to move · pinch, wheel or +/- to zoom · tap a place', 540, 684, 13, '#fff3dc', 'center', FONT, A.INK, 3);
-  if (d) body(d.credit, 540, 704, 10, '#fff3dc', 'center');
+  A.outlinedText(g, live.on && st && st.travel && st.travel.on ? 'Drag to move · pinch or wheel to zoom · tap a place, or open ground to send your scout' : 'Drag to move · pinch, wheel or +/- to zoom · tap a place', 540, 684, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  if (d) body(d.credit + (rd.meta && rd.meta.credit ? ' ' + rd.meta.credit + '.' : ''), 540, 704, 10, '#fff3dc', 'center');
   if (!live.on) { ['The map needs the Home Assistant App:', 'your Strava runs clear the fog and', 'find places that pay caps and cards.'].forEach((l, i) => body(l, X + 6, 130 + i * 24, 15, A.INK)); return; }
   if (!st) { body('Reading your runs...', X + 6, 130, 16, A.INK); return; }
   if (!st.enabled) { body(st.why, X + 6, 130, 13, '#a8201a'); }
   const p = wl.sel;
-  if (p) {
+  const canTravel = st.travel && st.travel.on;
+  if (wl.trip) drawTrip(X);
+  else if (p) {
     const found = st.found[p.id], R = d.regions[p.region], hiddenNow = p.hidden && !found, rumour = !found && LANDMARK.has(p.kind) && !isNear(p);
     A.outlinedText(g, (hiddenNow ? '? ? ?' : rumour ? `UNKNOWN ${KIND_LABEL[p.kind].toUpperCase()}` : p.name.toUpperCase()).slice(0, 26), X + 160, 118, 21, '#fff', 'center', FONT, A.INK, 4);
     const lines = [`${hiddenNow ? 'Hidden cache' : KIND_LABEL[p.kind]} · ${R.name}, tier ${R.tier}`,
@@ -1658,6 +1894,7 @@ function drawMapSide() {
       `Counts when a run passes within ${st.radius_m[p.kind]} m`];
     lines.forEach((l, i) => body(l, X + 6, 154 + i * 26, 14, i === 1 && isNear(p) && !found ? '#a8201a' : A.INK));
     if (!found) button(MAP_BTN.claim, wl.busy ? 'CLAIMING...' : st.phone || isNear(p) ? 'CLAIM: I WAS HERE' : 'CLAIM', '#d9682b', !wl.busy, isNear(p), 20);
+    if (canTravel) button(MAP_BTN.scout, 'SEND SCOUT HERE', TRIP_COL, true, false, 18);
     body(isNear(p) ? 'A route passed just outside the ring.' : st.phone ? 'Claim uses your phone\'s location now.' : '', X + 6, 572, 12, '#5a4a3a');
   } else if (wl.pick) drawPick(X);
   else {
@@ -2014,7 +2251,12 @@ function tick() {
   ALPHA = acc / STEP;
   drawFrame();
 }
-function drawFrame() { ctx.save(); scenes[scene].draw(); ctx.restore(); if (muted) A.outlinedText(ctx, 'MUTED', W - 50, H - 14, 14, '#fff3dc', 'center', FONT, A.INK, 3); }
+function drawFrame() {
+  ctx.save(); if (view.z > 1) { ctx.scale(view.z, view.z); ctx.translate(-view.x, -view.y); } scenes[scene].draw(); ctx.restore();
+  if (view.z > 1) {
+    A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(VIEW_RESET.x, VIEW_RESET.y, VIEW_RESET.w, VIEW_RESET.h, 10); }, 'rgba(106,90,74,0.92)', 3);
+    A.outlinedText(ctx, `${view.z.toFixed(1)}x  RESET`, VIEW_RESET.x + VIEW_RESET.w / 2, VIEW_RESET.y + VIEW_RESET.h / 2 + 1, 15, '#fff3dc', 'center', FONT, A.INK, 3);
+  } if (muted) A.outlinedText(ctx, 'MUTED', W - 50, H - 14, 14, '#fff3dc', 'center', FONT, A.INK, 3); }
 function frame() { tick(); requestAnimationFrame(frame); }
 function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
 

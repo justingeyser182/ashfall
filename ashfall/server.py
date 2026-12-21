@@ -26,6 +26,7 @@ import wasteland
 HERE = os.path.dirname(os.path.abspath(__file__))
 WWW = os.environ.get('ASHFALL_WWW', os.path.join(HERE, 'www'))
 DATA = os.environ.get('ASHFALL_DATA', '/data')
+ROADS = os.environ.get('ASHFALL_ROADS', os.path.join(HERE, 'data', 'roads.bin.gz'))
 HA_API = os.environ.get('ASHFALL_HA_API', 'http://supervisor/core/api')
 PORT = int(os.environ.get('ASHFALL_PORT', '8099'))
 # Ingress traffic comes only from the Supervisor's proxy; anything else is refused unless in dev mode.
@@ -232,6 +233,8 @@ CREATE TABLE IF NOT EXISTS weekly (week TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fights (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
   ref TEXT NOT NULL, foe TEXT, mods TEXT, status TEXT NOT NULL, dealt INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS bosses (region INTEGER PRIMARY KEY, won_ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS trips (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, day TEXT NOT NULL, km REAL NOT NULL,
+  polyline TEXT NOT NULL, to_lat REAL NOT NULL, to_lon REAL NOT NULL, caps INTEGER NOT NULL, note TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS milestones (region INTEGER NOT NULL, pct INTEGER NOT NULL, ts TEXT NOT NULL,
   PRIMARY KEY (region, pct));
 """
@@ -848,6 +851,12 @@ class Ashfall:
                 'encounters': encounters,
                 'runs': runs,
                 'ground_cells': db.execute('SELECT COUNT(*) FROM ground').fetchone()[0],
+                'wallet': self.wallet(),
+                'scout': self.scout(),
+                'trips': [{'id': i, 'day': d, 'km': k, 'poly': pl, 'caps': c, 'note': n}
+                          for i, d, k, pl, c, n in db.execute(
+                              'SELECT id, day, km, polyline, caps, note FROM trips ORDER BY id')],
+                'travel': {'on': bool(self.roads()), 'snap_m': wasteland.TRAVEL_SNAP_M, 'max_km': wasteland.TRAVEL_MAX_KM},
                 'discount': self.discount(),
                 'total': len(self.map['place_list']),
             }
@@ -951,6 +960,124 @@ class Ashfall:
                               f"+{caps} caps · {name}: " + ', '.join(parts), 'Off the main roads')
         self._check_milestones(day)
         self._check_bounty(wk)
+
+    # -- the km wallet: real km in, travel along real roads out ----------------------------------------------
+    def roads(self):
+        return wasteland.road_graph(ROADS)
+
+    def wallet(self):
+        db = self.save.db
+        earned = db.execute('SELECT COALESCE(SUM(km), 0) FROM run_stats').fetchone()[0]
+        spent = db.execute('SELECT COALESCE(SUM(km), 0) FROM trips').fetchone()[0]
+        return {'km': round(max(0.0, earned - spent), 2), 'earned': round(earned, 2), 'spent': round(spent, 2)}
+
+    def scout(self):
+        """Where your scout stands: the end of the last trip, else the middle of your runs, else Norwich."""
+        row = self.save.db.execute('SELECT to_lat, to_lon FROM trips ORDER BY id DESC LIMIT 1').fetchone()
+        if row:
+            return [row[0], row[1]]
+        home = self._home()
+        if home:
+            return [home[0], home[1]]
+        r = self.map['regions'][0]
+        return [r['lat'], r['lon']]
+
+    def _trip_target(self, body):
+        if body.get('place') is not None:
+            try:
+                p = self.map['by_id'][int(body['place'])]
+            except (KeyError, TypeError, ValueError):
+                raise ValueError('unknown place')
+            return p['lat'], p['lon']
+        try:
+            lat, lon = float(body['lat']), float(body['lon'])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('lat and lon, or place, are needed')
+        W_, S_, E_, N_ = self.map['bbox']
+        if not (S_ <= lat <= N_ and W_ <= lon <= E_):
+            raise ValueError('That is off the map')
+        return lat, lon
+
+    def _trip_plan(self, body):
+        if not self.map:
+            raise ValueError('No map data')
+        g = self.roads()
+        if not g:
+            raise ValueError('This build has no road map')
+        t = g.trip(tuple(self.scout()), self._trip_target(body))
+        km = round(t['m'] / 1000, 2)
+        if km < wasteland.TRAVEL_MIN_KM:
+            raise ValueError('Your scout is already there')
+        found = self._found()
+        near = wasteland.places_near_route(self.map, t['pts'])
+        places = sorted((pid for pid, d in near.items()
+                         if pid not in found and d <= wasteland.RADIUS_M[self.map['by_id'][pid]['kind']]),
+                        key=lambda pid: near[pid])
+        wk = wasteland.week_key(datetime.date.today())
+        W = self._week(wk)
+        caches = [c for c in W['caches']
+                  if not c.get('found') and wasteland.route_distance(self.map, t['pts'], c) <= wasteland.CACHE_FIND_M]
+        sh = W['raid'].get('stronghold')
+        storm = bool(sh and not W.get('stronghold_ts') and sh in self.map['by_id']
+                     and wasteland.route_distance(self.map, t['pts'], self.map['by_id'][sh]) <= wasteland.STRONGHOLD_NEAR_M)
+        return {'t': t, 'km': km, 'places': places, 'caches': caches, 'storm': storm, 'wk': wk, 'W': W, 'sh': sh}
+
+    def _plan_view(self, P):
+        wallet = self.wallet()
+        back = sum(m for c, m in P['t']['classes'].items() if c in ('track', 'bridleway', 'footway', 'path', 'steps'))
+        return {'km': P['km'], 'poly': wasteland.encode_polyline(P['t']['pts']), 'to': list(P['t']['to']),
+                'wallet': wallet, 'afford': wallet['km'] >= P['km'], 'paths_km': round(back / 1000, 2),
+                'places': [{'id': pid, 'name': self.map['by_id'][pid]['name'], 'kind': self.map['by_id'][pid]['kind'],
+                            'hidden': bool(self.map['by_id'][pid].get('hidden'))} for pid in P['places']],
+                'caches': len(P['caches']), 'stronghold': P['storm']}
+
+    def travel_preview(self, body):
+        with self.lock:
+            return self._plan_view(self._trip_plan(body))
+
+    def travel(self, body):
+        """Spend wallet km to walk the scout there along the roads, claiming what the way passes."""
+        with self.lock:
+            P = self._trip_plan(body)
+            wallet = self.wallet()
+            if wallet['km'] < P['km']:
+                raise ValueError(f"That trip is {P['km']:.1f} km and your wallet holds {wallet['km']:.1f} km: run more")
+            day, t, tok = today(), P['t'], secrets.token_hex(4)
+            with self.save.db:
+                cur = self.save.db.execute(
+                    'INSERT INTO trips (ts, day, km, polyline, to_lat, to_lon, caps, note) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
+                    (now_iso(), day, P['km'], wasteland.encode_polyline(t['pts']), t['to'][0], t['to'][1], ''))
+                tid = cur.lastrowid
+                caps, parts = 0, []
+                if P['places']:
+                    caps += self._pay_finds(P['places'], 'travel', None, f'trip:{tok}', day, 'the road')
+                    parts.append(f"{len(P['places'])} place" + ('s' if len(P['places']) > 1 else ''))
+                extra, items = 0, []
+                W = P['W']
+                for c in P['caches']:
+                    for wc in W['caches']:
+                        if wc['n'] == c['n'] and not wc.get('found'):
+                            wc['found'], wc['activity'] = now_iso(), f'trip:{tok}'
+                            extra += wasteland.CACHE_CAPS
+                            items.append({'type': 'card', 'id': '', 'rarity': wasteland.roll_rarity(wasteland.CACHE_CARD, self.rng),
+                                          'name': f"cache near {wc['near']}"})
+                            parts.append(f"a cache near {wc['near']}")
+                if P['storm']:
+                    W['stronghold_ts'] = now_iso()
+                    extra += wasteland.STRONGHOLD_CAPS
+                    parts.append(f"stormed {self.map['by_id'][P['sh']]['name']}")
+                if P['caches'] or P['storm']:
+                    self._week_save(P['wk'], W)
+                if extra:
+                    self._ledger_once(f'trip:{tok}:loot', day, 'discovery', extra, items,
+                                      f"+{extra} caps · Scout trip: " + ', '.join(p for p in parts if 'place' not in p))
+                    caps += extra
+                note = f"{P['km']:.1f} km" + (': ' + ', '.join(parts) if parts else '')
+                self.save.db.execute('UPDATE trips SET caps = ?, note = ? WHERE id = ?', (caps, note, tid))
+                self._check_milestones(day)
+                self._check_bounty(P['wk'])
+        return {'trip': {'id': tid, 'km': P['km'], 'caps': caps, 'note': note, 'places': [self.map['by_id'][p]['name'] for p in P['places']]},
+                'map': self.map_state(sync=False), 'state': self.state()}
 
     # -- the week: caches, bounty, raid ------------------------------------------------------------------------
     def _salt(self):
@@ -1439,6 +1566,8 @@ def make_handler(app, www=WWW):
                 '/api/skill': lambda: app.unlock(str(body.get('skill'))),
                 '/api/respec': app.respec,
                 '/api/claim': lambda: app.claim(body.get('place')),
+                '/api/travel/preview': lambda: app.travel_preview(body),
+                '/api/travel': lambda: app.travel(body),
                 '/api/fight/start': lambda: app.start_fight(str(body.get('kind')), body.get('ref')),
                 '/api/fight/end': lambda: app.finish_fight(body.get('fight'), bool(body.get('won')), body.get('dealt') or 0,
                                                            str(body.get('leader', ''))[:20], int(body.get('turns') or 0),

@@ -453,3 +453,154 @@ def training_hit(e):
     if k == 'rested':
         return 0
     return RAID_HIT if (e.get('caps') or 0) > 0 or e.get('points') else 0
+
+
+# ---- the km wallet: real roads you walk your scout along --------------------------------------------------
+# Every real kilometre you run goes in the wallet. Spend it to send your scout along real roads and paths
+# (OpenStreetMap, built by tools/build_roads.py) to anywhere on the map: places, caches and the stronghold
+# on the way are claimed as if you had run there. Back-road and new-ground caps stay real-run only.
+TRAVEL_SNAP_M = 1500        # a tap further than this from any road or path is refused
+TRAVEL_MAX_KM = 60          # one trip at most (the router gives up past this)
+TRAVEL_MIN_KM = 0.05
+
+
+class RoadGraph:
+    """The routing graph from tools/build_roads.py: compact arrays, about 70 MB in memory."""
+
+    def __init__(self, path):
+        import gzip
+        from array import array
+        import sys
+        with gzip.open(path, 'rb') as f:
+            head = json.loads(f.readline())
+            raw = f.read()
+        n, e = head['nodes'], head['edges']
+        self.credit, self.classes = head['credit'], head['classes']
+        o = 0
+
+        def take(code, count):
+            nonlocal o
+            a = array(code)
+            size = a.itemsize * count
+            a.frombytes(raw[o:o + size])
+            if sys.byteorder != 'little':
+                a.byteswap()
+            o += size
+            return a
+        self.nodes = take('i', 2 * n)
+        self.eu, self.ev = take('i', e), take('i', e)
+        self.elen = take('f', e)
+        self.ecls = take('b', e)
+        self.goff = take('i', e + 1)
+        self.start = take('i', n + 1)     # node x's edges are adj[start[x]:start[x + 1]]
+        self.adj = take('i', 2 * e)
+        nc = head['cells']
+        ci, cj, coff = take('i', nc), take('i', nc), take('i', nc + 1)
+        self.geo = raw[o:o + head['geo']]
+        self.n, self.e, self.GRID = n, e, head['grid']
+        self.grid = {(ci[k], cj[k]): range(coff[k], coff[k + 1]) for k in range(nc)}
+
+    def ll(self, x):
+        return self.nodes[2 * x] * 1e-5, self.nodes[2 * x + 1] * 1e-5
+
+    def nearest(self, lat, lon, cap=TRAVEL_SNAP_M):
+        """(node, metres) of the closest graph node, or (None, inf) if none within cap."""
+        g = self.GRID
+        ci, cj = int(lat // g), int(lon // g)
+        best, bd = None, float('inf')
+        reach = int(cap / 700) + 1  # a cell is about 1.1 km by 0.68 km here
+        for ring in range(reach + 1):
+            for di in range(-ring, ring + 1):
+                for dj in range(-ring, ring + 1):
+                    if max(abs(di), abs(dj)) != ring:
+                        continue
+                    for x in self.grid.get((ci + di, cj + dj), ()):
+                        d = dist_m((lat, lon), self.ll(x))
+                        if d < bd:
+                            best, bd = x, d
+            if best is not None and bd < ring * 680:
+                break
+        return (best, bd) if bd <= cap else (None, float('inf'))
+
+    def route(self, a, b, max_m=TRAVEL_MAX_KM * 1000):
+        """Shortest walk from node a to node b by A*: (metres, [edge, ...] in order with directions) or None."""
+        import heapq
+        if a == b:
+            return 0.0, []
+        blat, blon = self.ll(b)
+        kx = 111320.0 * math.cos(math.radians(blat))
+        nodes = self.nodes
+
+        def h(x):
+            return math.hypot((nodes[2 * x + 1] * 1e-5 - blon) * kx, (nodes[2 * x] * 1e-5 - blat) * 110570.0)
+        dist = {a: 0.0}
+        back = {}
+        heap = [(h(a), 0.0, a)]
+        done = set()
+        eu, ev, elen, adj, start = self.eu, self.ev, self.elen, self.adj, self.start
+        while heap:
+            f, d, x = heapq.heappop(heap)
+            if x in done:
+                continue
+            if x == b:
+                break
+            if f > max_m:
+                return None
+            done.add(x)
+            for i in range(start[x], start[x + 1]):
+                k = adj[i]
+                y = ev[k] if eu[k] == x else eu[k]
+                nd = d + elen[k]
+                if nd < dist.get(y, float('inf')):
+                    dist[y] = nd
+                    back[y] = (x, k)
+                    heapq.heappush(heap, (nd + h(y), nd, y))
+        if b not in back:
+            return None
+        path, x = [], b
+        while x != a:
+            px, k = back[x]
+            path.append((k, eu[k] == px))  # True: walked u -> v
+            x = px
+        path.reverse()
+        return dist[b], path
+
+    def edge_pts(self, k, forward=True):
+        pts = decode_polyline(self.geo[self.goff[k]:self.goff[k + 1]].decode('ascii'))
+        return pts if forward else pts[::-1]
+
+    def path_pts(self, path):
+        out = []
+        for k, fwd in path:
+            pts = self.edge_pts(k, fwd)
+            out.extend(pts[1:] if out else pts)
+        return out
+
+    def trip(self, frm, to):
+        """Route between two (lat, lon) points along the roads. Returns a dict, or raises ValueError."""
+        a, da = self.nearest(*frm)
+        b, db = self.nearest(*to)
+        if a is None:
+            raise ValueError('Your scout is too far from any road')
+        if b is None:
+            raise ValueError('No road or path within %.1f km of there' % (TRAVEL_SNAP_M / 1000))
+        r = self.route(a, b)
+        if r is None:
+            raise ValueError('No way there along the roads within %d km' % TRAVEL_MAX_KM)
+        metres, path = r
+        pts = self.path_pts(path) or [self.ll(a)]
+        cls = {}
+        for k, _ in path:
+            c = self.classes[self.ecls[k]]
+            cls[c] = cls.get(c, 0.0) + self.elen[k]
+        return {'m': metres, 'pts': pts, 'to': self.ll(b), 'snap_m': db, 'classes': cls}
+
+
+_GRAPH = {}
+
+
+def road_graph(path):
+    """The routing graph, loaded on first use (None if this build has none)."""
+    if path not in _GRAPH:
+        _GRAPH[path] = RoadGraph(path) if os.path.isfile(path) else None
+    return _GRAPH[path]

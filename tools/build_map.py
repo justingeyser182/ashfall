@@ -136,7 +136,7 @@ def main(gb, admin, roads):
 
     out = {
         'v': 1,
-        'credit': 'Places: GeoNames (CC BY 4.0). Land and roads: Natural Earth.',
+        'credit': 'Places: GeoNames (CC BY 4.0). Land: Natural Earth.',
         'bbox': BBOX,
         'regions': [{'name': n, 'lat': la, 'lon': lo, 'tier': t, 'weight': w, 'colour': c, 'boss': b}
                 for n, la, lo, t, w, c, b in REGIONS],

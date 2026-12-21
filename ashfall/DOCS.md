@@ -65,6 +65,26 @@ The **MAP** button opens Norfolk and Suffolk under fog. Your runs clear it.
 - **Regions**: ten regions with fixed difficulty tiers 1 to 4.
 - Scout's Eye clears fog 10% wider; Pathfinder adds 25 caps to every landmark find.
 
+### The km wallet and your scout
+
+Every kilometre of a run the App reads goes into your **km wallet** (the blue badge on the map). Spend it to
+send your **scout** (the hooded pin) anywhere on the map, along real roads and paths:
+
+- **Tap open ground**, or pick a place, cache or the raid stronghold and press **SEND SCOUT HERE**. The App
+  routes your scout from where it stands along OpenStreetMap roads, lanes, tracks and footpaths (no motorways,
+  driveways or car parks) and shows the way, its length and what lies on it. **GO** spends that many km.
+- **Same rewards as running there**: places within their ring on the way are found and paid through the
+  ledger, caches within 150 m are dug up, and the stronghold within 1 km is stormed. A trip clears fog too.
+- **Real runs only**: back-road and new-ground caps, landmark salvage and encounters still come only from runs
+  you did for real. A trip doesn't count as new ground, so running it later still pays.
+- Your scout starts at the middle of your runs and stays where its last trip ended. Runs you had before the
+  wallet existed count. One trip is at most 60 km; a tap more than 1.5 km from any road or path is refused.
+- The map draws the real roads: main roads at county zoom, minor roads and lanes closer in, and tracks and
+  footpaths (dashed) at street level. **ME** jumps to your scout.
+
+Road data: OpenStreetMap contributors (ODbL), via Overture Maps. `tools/fetch_roads.py` downloads it and
+`tools/build_roads.py` builds `ashfall/data/roads.bin.gz` (the routing graph) and `www/roads/` (drawing tiles).
+
 ### Off the main roads
 
 The map pays for going somewhere new, never for going further. Every reward below is capped per run or per
@@ -150,6 +170,12 @@ Each week (Monday to Sunday) brings:
 
 Map data: places from [GeoNames](https://www.geonames.org/) (CC BY 4.0); land and roads from
 [Natural Earth](https://www.naturalearthdata.com/) (public domain). `tools/build_map.py` rebuilds `map.json`.
+
+## Zoom
+
+Pinch with two fingers anywhere in the game, including mid-duel, to zoom in on cards and text; ctrl + wheel does
+the same on a computer. A touch that turns into a pinch never plays or drags a card. **RESET** (top right)
+goes back to the whole screen. On the map, a pinch over the map zooms the map itself.
 
 ## Skill tree
 

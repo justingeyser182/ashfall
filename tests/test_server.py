@@ -762,3 +762,76 @@ class CardsJsonTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(os.path.isfile(server.ROADS), 'no road graph in this checkout')
+class TravelTests(unittest.TestCase):
+    """The km wallet: real run km in, scout trips along real roads out."""
+    def app(self):
+        a = make_app([], activity_entity='sensor.run')
+        a.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        return a
+
+    def ran(self, app, aid='a', lat=SWARDESTON[0], lon=SWARDESTON[1], span=0.03):
+        app.ha.entities['sensor.run'] = recent_run(aid, [(lat, lon - span + i * span / 10) for i in range(21)])
+        app.sync_routes(force=True)
+        return app.map_state(sync=False)
+
+    def target(self, st, lo=3000, hi=6000):
+        here = tuple(st['scout'])
+        for p in sorted(MAP['place_list'], key=lambda p: wasteland.dist_m(here, (p['lat'], p['lon']))):
+            d = wasteland.dist_m(here, (p['lat'], p['lon']))
+            if lo < d < hi and str(p['id']) not in {str(k) for k in st['found']} and p['kind'] == 'village':
+                return p
+        self.fail('no village in range')
+
+    def test_wallet_is_run_km_and_an_empty_wallet_cannot_travel(self):
+        app = self.app()
+        st = app.map_state(sync=False)
+        self.assertEqual(st['wallet']['km'], 0)
+        self.assertTrue(st['travel']['on'])
+        with self.assertRaisesRegex(ValueError, 'run more'):
+            app.travel({'lat': SWARDESTON[0] + 0.03, 'lon': SWARDESTON[1]})
+        st = self.ran(app)
+        self.assertAlmostEqual(st['wallet']['km'], st['runs'][0]['km'], places=1)
+        self.assertGreater(st['wallet']['km'], 3)
+
+    def test_a_trip_follows_roads_spends_km_moves_the_scout_and_claims_places(self):
+        app = self.app()
+        st = self.ran(app)
+        st = self.ran(app, 'b', SWARDESTON[0] + 0.004)  # more km in the wallet
+        p = self.target(st)
+        pre = app.travel_preview({'place': p['id']})
+        self.assertGreater(pre['km'], wasteland.dist_m(tuple(st['scout']), (p['lat'], p['lon'])) / 1000 * 0.9)
+        self.assertIn(p['id'], [x['id'] for x in pre['places']])
+        self.assertEqual(app.map_state(sync=False)['wallet'], st['wallet'])  # a preview costs nothing
+        if not pre['afford']:
+            self.skipTest('the nearest village is further than two test runs')
+        cells = app.save.db.execute('SELECT COUNT(*) FROM ground').fetchone()[0]
+        r = app.travel({'place': p['id']})
+        m = r['map']
+        self.assertAlmostEqual(m['wallet']['km'], st['wallet']['km'] - pre['km'], places=1)
+        self.assertLess(wasteland.dist_m(tuple(m['scout']), (p['lat'], p['lon'])), wasteland.TRAVEL_SNAP_M)
+        self.assertEqual(m['found'][p['id']]['how'], 'travel')
+        self.assertEqual(len(m['trips']), 1)
+        item = [json.loads(x[3]) for x in app.ha.added if json.loads(x[3])['src'].startswith('trip:')]
+        self.assertEqual(sum(i['caps'] for i in item), r['trip']['caps'])
+        # trips are not runs: no new ground, no run stats
+        self.assertEqual(app.save.db.execute('SELECT COUNT(*) FROM ground').fetchone()[0], cells)
+        self.assertEqual(len(m['runs']), 2)
+        with self.assertRaisesRegex(ValueError, 'already there'):
+            app.travel_preview({'place': p['id']})
+
+    def test_bad_targets_are_refused(self):
+        app = self.app()
+        self.ran(app)
+        for body, msg in (({'lat': 40, 'lon': 1}, 'off the map'), ({'place': 1}, 'unknown place'), ({}, 'needed')):
+            with self.assertRaisesRegex(ValueError, msg):
+                app.travel_preview(body)
+
+    def test_router_finds_a_real_road_route(self):
+        g = wasteland.road_graph(server.ROADS)
+        t = g.trip((52.6309, 1.2974), (52.5765, 1.3436))  # Norwich to Poringland
+        self.assertTrue(6000 < t['m'] < 12000)
+        self.assertGreater(len(t['pts']), 20)
+        self.assertNotIn('motorway', t['classes'])
