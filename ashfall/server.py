@@ -148,7 +148,9 @@ class HomeAssistant:
 
     def history(self, entity, start):
         """Every recorded state of one entity since start (ISO time), attributes included."""
-        q = urllib.parse.urlencode({'filter_entity_id': entity, 'significant_changes_only': '0'})
+        # without end_time Home Assistant returns only the first day after start
+        end = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        q = urllib.parse.urlencode({'filter_entity_id': entity, 'significant_changes_only': '0', 'end_time': end})
         req = urllib.request.Request(self.api + '/history/period/' + urllib.parse.quote(start) + '?' + q,
                                      headers={'Authorization': 'Bearer ' + self.token})
         with urllib.request.urlopen(req, timeout=max(self.timeout, 30)) as r:
@@ -592,12 +594,12 @@ class Ashfall:
             rows.append(self.ha.entity(ent))
         except (AttributeError, urllib.error.URLError, OSError, ValueError, KeyError):
             pass
-        if not self.save.meta('routes_backfilled'):
+        if not self.save.meta('routes_backfilled_2'):
             start = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=BACKFILL_DAYS)).isoformat()
             try:
                 rows += self.ha.history(ent, start)
                 with self.save.db:
-                    self.save.set_meta('routes_backfilled', now_iso())
+                    self.save.set_meta('routes_backfilled_2', now_iso())
             except (AttributeError, urllib.error.URLError, OSError, ValueError, KeyError):
                 pass
         known = {r[0] for r in self.save.db.execute('SELECT id FROM activities')}
