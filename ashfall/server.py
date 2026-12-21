@@ -97,8 +97,43 @@ def parse_ledger(items):
         except (TypeError, ValueError):
             caps = 0
         out.append({'uid': it.get('uid'), 'summary': it.get('summary', ''), 'date': d.get('date') or it.get('due'),
-                    'kind': d.get('kind', ''), 'caps': caps, 'src': d.get('src', ''), 'items': d.get('items') or []})
+                    'kind': d.get('kind', ''), 'caps': caps, 'src': d.get('src', ''), 'items': d.get('items') or [],
+                    'points': d.get('points')})
     return out
+
+
+BRANCHES = ('endurance', 'strength', 'recovery')
+MAX_ITEM_POINTS = 5        # no single ledger item gives more than this to a branch
+WELL_RESTED_PER_WEEK = 3   # plan: Well Rested mornings give 1 Recovery, up to 3 a week
+EVENT_BONUS = 3            # plan: a race or HYROX event finished, 3 bonus (race: Endurance, HYROX: Strength)
+
+
+def ledger_points(entries):
+    """Skill points earned, from the ledger. An item's own `points` object ({"endurance": 2} and so on)
+    counts; an event item without one gets the finish bonus. The ledger is keyed by source, so a re-run
+    of the earnings task can't count a session twice."""
+    tot = {b: 0 for b in BRANCHES}
+    rested = {}
+    for e in sorted(entries, key=lambda e: e.get('date') or ''):
+        pts = e.get('points')
+        if isinstance(pts, dict):
+            for b in BRANCHES:
+                try:
+                    n = max(0, min(MAX_ITEM_POINTS, int(pts.get(b) or 0)))
+                except (TypeError, ValueError):
+                    n = 0
+                if b == 'recovery' and n and e.get('kind') in ('rested', 'well-rested'):
+                    try:
+                        week = datetime.date.fromisoformat(str(e.get('date'))[:10]).isocalendar()[:2]
+                    except ValueError:
+                        week = None
+                    n = min(n, WELL_RESTED_PER_WEEK - rested.get(week, 0))
+                    rested[week] = rested.get(week, 0) + n
+                tot[b] += n
+        elif e.get('kind') == 'event':
+            text = (e.get('summary', '') + ' ' + e.get('src', '') + ' ' + json.dumps(e.get('items'))).lower()
+            tot['strength' if 'hyrox' in text else 'endurance'] += EVENT_BONUS
+    return tot
 
 
 def supervisor_token():
@@ -418,13 +453,22 @@ class Ashfall:
         return True
 
     # -- skills -----------------------------------------------------------------------------------------
-    def points(self):
+    def points(self, entries=None):
+        """Points per branch: the ledger's count, or the helper if it was set higher by hand. The App keeps
+        the helpers up to date with the ledger (it never lowers them)."""
+        from_ledger = ledger_points(self.ledger() if entries is None else entries)
         out = {}
         for b, ent in POINT_HELPERS.items():
             try:
-                earned = int(float(self.helper(ent, 0) or 0))
+                helper = int(float(self.helper(ent, 0) or 0))
             except (TypeError, ValueError):
-                earned = 0
+                helper = 0
+            earned = max(helper, from_ledger[b])
+            if from_ledger[b] > helper:
+                try:
+                    self.ha.call('input_number', 'set_value', {'entity_id': ent, 'value': from_ledger[b]})
+                except (AttributeError, urllib.error.URLError, OSError, ValueError):
+                    pass
             spent = sum(TIER_COST[SKILL_BY_ID[s]['tier']] for s in self.unlocked() if SKILL_BY_ID[s]['branch'] == b)
             out[b] = {'earned': earned, 'spent': spent, 'free': earned - spent}
         return out
@@ -547,7 +591,7 @@ class Ashfall:
                 'prices': {p: self.price(p) for p in PACKS},
                 'free_packs': {p: self.save.meta('free_' + p, 0) for p in PACKS},
                 'duel_caps': {'amount': self.opts['duel_win_caps'], 'claimed_today': won_today},
-                'skills': {'tree': SKILLS, 'costs': TIER_COST, 'unlocked': unlocked, 'points': self.points(),
+                'skills': {'tree': SKILLS, 'costs': TIER_COST, 'unlocked': unlocked, 'points': self.points(entries),
                            'free_respec': self.save.meta('free_respec_used') != season, 'respec_price': RESPEC_PRICE},
                 'mods': self.duel_mods(unlocked, stims),
                 'stims': stims,

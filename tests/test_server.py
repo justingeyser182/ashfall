@@ -302,6 +302,46 @@ class SkillTests(unittest.TestCase):
             app.respec()  # 50 caps left
 
 
+def tagged(src, kind, pts, date='2026-12-21', summary='session'):
+    return {'uid': src, 'summary': summary, 'due': date,
+            'description': json.dumps({'v': 1, 'date': date, 'kind': kind, 'caps': 10, 'src': src, 'items': [], 'points': pts})}
+
+
+class LedgerPointsTests(unittest.TestCase):
+    def test_points_from_tagged_items(self):
+        items = [tagged('s1', 'session', {'endurance': 2}), tagged('s2', 'session', {'strength': 1}),
+                 tagged('r1', 'rest', {'recovery': 1}), tagged('x', 'session', {'endurance': 99, 'bogus': 3})]
+        self.assertEqual(server.ledger_points(server.parse_ledger(items)), {'endurance': 7, 'strength': 1, 'recovery': 1})
+
+    def test_well_rested_capped_at_three_a_week(self):
+        days = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-21']  # Mon-Thu, then next Mon
+        items = [tagged('w' + d, 'rested', {'recovery': 1}, date=d) for d in days]
+        self.assertEqual(server.ledger_points(server.parse_ledger(items))['recovery'], 4)
+
+    def test_event_finish_bonus_without_tags(self):
+        hyrox = {'uid': 'e', 'summary': '+750 caps · HYROX race London', 'due': '2026-12-05',
+                 'description': json.dumps({'v': 1, 'date': '2026-12-05', 'kind': 'event', 'caps': 750,
+                                            'src': 'strava:1:event', 'items': []})}
+        race = {'uid': 'r', 'summary': '+300 caps · Norwich half', 'due': '2026-12-06',
+                'description': json.dumps({'v': 1, 'date': '2026-12-06', 'kind': 'event', 'caps': 300,
+                                           'src': 'strava:2:event', 'items': []})}
+        self.assertEqual(server.ledger_points(server.parse_ledger([hyrox, race])), {'endurance': 3, 'strength': 3, 'recovery': 0})
+
+    def test_app_uses_ledger_points_and_raises_helpers(self):
+        app = make_app([tagged('s1', 'session', {'strength': 5}), tagged('s2', 'session', {'strength': 2})])
+        st = app.state()['skills']['points']
+        self.assertEqual(st['strength']['earned'], 7)
+        self.assertIn(('input_number', 'set_value', {'entity_id': 'input_number.ashfall_points_strength', 'value': 7}),
+                      app.ha.calls)
+        app.unlock('hardened')
+        self.assertEqual(app.state()['skills']['points']['strength']['free'], 2)
+
+    def test_a_higher_helper_still_counts(self):
+        app = make_app([tagged('s1', 'session', {'strength': 2})], helpers=points(s=9))
+        self.assertEqual(app.state()['skills']['points']['strength']['earned'], 9)
+        self.assertFalse([c for c in app.ha.calls if c[2].get('entity_id') == 'input_number.ashfall_points_strength'])
+
+
 class StimTests(unittest.TestCase):
     def test_use_stim_lasts_one_match(self):
         app = make_app([drop('gym:1', [{'type': 'stim', 'id': 'power-stim', 'qty': 2}])])

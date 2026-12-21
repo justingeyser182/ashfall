@@ -62,8 +62,20 @@ Map data: places from [GeoNames](https://www.geonames.org/) (CC BY 4.0); land an
 
 ## Skill tree
 
-Points come from `input_number.ashfall_points_endurance`, `_strength` and `_recovery`, which your
-evening earnings task writes. A missing helper counts as 0 points. Tier 1 costs 5 points, tier 2 costs 10
+Points come from the ledger. Each ledger item may carry a `points` object in its description JSON,
+for example `"points": {"endurance": 2}`; the earnings tasks add one for each graded session:
+
+| Plan item | Points | Branch |
+|---|---|---|
+| Perfect session (an AMBER cut version counts) | 2 | Run: Endurance. Strength, HYROX or erg: Strength |
+| Close session | 1 | Same |
+| Rest day kept | 1 | Recovery |
+| Well Rested morning | 1, up to 3 a week (the App enforces the cap) | Recovery |
+| Race or HYROX event finished | 3 bonus, added by the App to `event` items without `points` | Race: Endurance. HYROX: Strength |
+
+No item gives more than 5 points to a branch. The ledger is keyed by source, so a re-run can't count a
+session twice. The App writes the totals to `input_number.ashfall_points_endurance`, `_strength` and
+`_recovery`; it never lowers them, and a helper set higher by hand counts. Tier 1 costs 5 points, tier 2 costs 10
 and needs a tier 1 node in the branch, tier 3 costs 20 and needs a tier 2 node.
 
 | Branch | Skill | Tier | Effect |
