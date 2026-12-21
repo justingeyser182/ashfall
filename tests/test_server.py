@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'ashfall'))
 import server  # noqa: E402
+import wasteland  # noqa: E402
 
 CARDS = server.load_cards(os.path.join(os.path.dirname(__file__), '..', 'ashfall', 'www'))
 
@@ -23,6 +24,7 @@ class FakeHA:
         self.items = list(items)
         self.added = []
         self.helpers = helpers or {}
+        self.entities, self.past, self.calls, self.fail_writes = {}, [], [], False
 
     def state(self, entity):
         if entity not in self.helpers:
@@ -32,16 +34,40 @@ class FakeHA:
     def ledger_items(self, entity):
         return list(self.items)
 
+    def entity(self, entity):
+        if entity not in self.entities:
+            raise KeyError(entity)
+        return self.entities[entity]
+
+    def history(self, entity, start):
+        return list(self.past)
+
+    def call(self, domain, service, data):
+        self.calls.append((domain, service, data))
+
     def add_ledger_item(self, entity, summary, due, description):
+        if self.fail_writes:
+            raise OSError('Home Assistant is down')
         self.added.append((entity, summary, due, description))
         self.items.append({'uid': 'new%d' % len(self.added), 'summary': summary, 'due': due, 'description': description})
+
+
+MAP = wasteland.load_map(os.path.join(os.path.dirname(__file__), '..', 'ashfall', 'www'))
 
 
 def make_app(items, seed=1, helpers=None, **opts):
     tmp = tempfile.mkdtemp()
     o = dict(server.DEFAULT_OPTIONS, **opts)
     return server.Ashfall(FakeHA(items, helpers), server.Save(os.path.join(tmp, 's.db'), CARDS), CARDS, o,
-                          rng=random.Random(seed))
+                          rng=random.Random(seed), map_data=MAP)
+
+
+def run(aid, pts, sport='Run', when='2026-12-20T14:35:18+00:00'):
+    return {'state': 'Afternoon Run', 'last_changed': when,
+            'attributes': {'activity_id': aid, 'sport_type': sport, 'polyline': wasteland.encode_polyline(pts)}}
+
+
+SWARDESTON = (52.57628, 1.24783)  # a village in the map data
 
 
 def drop(src, items, caps=0, kind='gym-drop', uid=None):
@@ -324,6 +350,101 @@ class DeckAndMasteryTests(unittest.TestCase):
         self.assertEqual(st['mastery']['runt']['xp'], 6)
         self.assertEqual(st['mastery']['runt']['level'], 1)
         self.assertNotIn('nonsense', st['mastery'])
+
+
+class MapTests(unittest.TestCase):
+    def app(self, **kw):
+        a = make_app([], activity_entity='sensor.run', tracker_entity='device_tracker.phone', **kw)
+        a.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        return a
+
+    def through(self, lat, lon):
+        return [(lat, lon - 0.01), (lat, lon), (lat, lon + 0.01)]
+
+    def test_polyline_round_trip_and_google_example(self):
+        self.assertEqual(wasteland.decode_polyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@'),
+                         [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)])
+        pts = [(52.5, 1.4), (52.51234, 1.41111)]
+        self.assertEqual(wasteland.decode_polyline(wasteland.encode_polyline(pts)), pts)
+
+    def test_a_run_finds_places_once_and_pays_through_the_ledger(self):
+        app = self.app()
+        app.ha.entities['sensor.run'] = run('111', self.through(*SWARDESTON))
+        st = app.map_state()
+        name = {p['id']: p['name'] for p in MAP['place_list']}
+        self.assertIn('Swardeston', [name[int(i)] for i in st['found']])
+        self.assertEqual(len(app.ha.added), 1)
+        desc = json.loads(app.ha.added[0][3])
+        self.assertEqual(desc['src'], 'map:111')
+        self.assertEqual(desc['caps'], sum(f['caps'] for f in st['found'].values()))
+        self.assertEqual(st['routes'][0]['id'], '111')
+        bal = app.state()['balance']
+        self.assertEqual(bal, desc['caps'])
+        app.sync_routes(force=True)  # the same activity again pays nothing
+        self.assertEqual(len(app.ha.added), 1)
+        self.assertEqual(app.ha.calls[-1][2]['value'], len(st['found']))
+
+    def test_backfill_reads_history_once_and_skips_rides(self):
+        app = self.app()
+        app.ha.past = [run('1', self.through(*SWARDESTON)), run('2', self.through(52.9, 1.1), sport='Ride')]
+        st = app.map_state()
+        self.assertEqual([r['id'] for r in st['routes']], ['1'])
+        app.ha.past = [run('3', self.through(52.9, 1.1))]
+        app.sync_routes(force=True)
+        self.assertEqual(len(app.map_state(sync=False)['routes']), 1)
+
+    def test_failed_ledger_write_is_retried(self):
+        app = self.app()
+        app.ha.entities['sensor.run'] = run('5', self.through(*SWARDESTON))
+        app.ha.fail_writes = True
+        with self.assertRaises(OSError):
+            app.sync_routes(force=True)
+        self.assertEqual(app.map_state(sync=False)['found'], {})
+        app.ha.fail_writes = False
+        app.sync_routes(force=True)
+        self.assertTrue(app.map_state(sync=False)['found'])
+
+    def test_near_miss_can_be_claimed(self):
+        app = self.app()
+        lat, lon = SWARDESTON
+        app.ha.entities['sensor.run'] = run('7', self.through(lat + 0.0032, lon))  # about 350 m north
+        st = app.map_state()
+        sw = [p['id'] for p in MAP['place_list'] if p['name'] == 'Swardeston'][0]
+        self.assertNotIn(sw, st['found'])
+        self.assertIn(sw, st['near'])
+        res = app.claim(sw)
+        self.assertIn(sw, res['map']['found'])
+        self.assertEqual(res['map']['found'][sw]['how'], 'near-miss')
+        with self.assertRaises(ValueError):
+            app.claim(sw)
+
+    def test_claim_by_phone(self):
+        app = self.app()
+        sw = [p for p in MAP['place_list'] if p['name'] == 'Swardeston'][0]
+        app.ha.entities['device_tracker.phone'] = {'attributes': {'latitude': 52.0, 'longitude': 1.0, 'gps_accuracy': 10}}
+        with self.assertRaisesRegex(ValueError, 'km from Swardeston'):
+            app.claim(sw['id'])
+        app.ha.entities['device_tracker.phone'] = {'attributes': {'latitude': sw['lat'] + 0.001, 'longitude': sw['lon'],
+                                                                 'gps_accuracy': 12}}
+        self.assertEqual(app.claim(sw['id'])['map']['found'][sw['id']]['how'], 'phone')
+
+    def test_landmark_gives_a_card_and_pathfinder_caps(self):
+        castle = [p for p in MAP['place_list'] if p['name'] == 'Norwich Castle'][0]
+        plain, pf = wasteland.reward_for(castle, False, random.Random(1)), wasteland.reward_for(castle, True, random.Random(1))
+        self.assertEqual(pf[0] - plain[0], wasteland.PATHFINDER_CAPS)
+        self.assertEqual(plain[1][0]['type'], 'card')
+        hidden = dict(castle, hidden='relic')
+        self.assertEqual(wasteland.reward_for(hidden, False, random.Random(1))[1][0]['rarity'], 'relic')
+
+    def test_scouts_eye_widens_the_fog_reveal(self):
+        app = self.app(**{})
+        base = app.map_state()['fog_m']
+        app.ha.helpers.update(points(e=5))
+        app.unlock('scouts_eye')
+        self.assertGreater(app.map_state()['fog_m'], base)
+
+    def test_map_off_without_an_activity_sensor(self):
+        self.assertFalse(make_app([]).map_state()['enabled'])
 
 
 class CardsJsonTests(unittest.TestCase):

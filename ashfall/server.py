@@ -14,9 +14,13 @@ import secrets
 import sqlite3
 import sys
 import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import wasteland
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WWW = os.environ.get('ASHFALL_WWW', os.path.join(HERE, 'www'))
@@ -37,7 +41,11 @@ MAX_COPIES = 2
 SCRAP_PARTS = {'scrap': 1, 'salvage': 2, 'rare': 5, 'relic': 10, 'legendary': 25}
 CRATE_PARTS_BONUS = 1.5  # faction crates return 50% more Scrap Parts for duplicates
 DEFAULT_OPTIONS = {'ledger_entity': 'todo.ashfall_ledger', 'duel_win_caps': 20, 'scrap_crate_price': 150,
-                   'rare_cache_price': 900, 'hoard_price': 5000}
+                   'rare_cache_price': 900, 'hoard_price': 5000,
+                   'activity_entity': '', 'tracker_entity': '', 'map_sports': 'Run,TrailRun,Walk,Hike'}
+PLACES_HELPER = 'input_number.ashfall_places_discovered'
+ROUTE_SYNC_S = 60      # read the activity sensor at most this often
+BACKFILL_DAYS = 30     # on the first map visit, read this much of the sensor's history
 
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.json': 'application/json', '.png': 'image/png', '.yaml': 'text/plain; charset=utf-8',
@@ -132,6 +140,24 @@ class HomeAssistant:
         res = self._post('/services/todo/get_items?return_response', {'entity_id': entity})
         return ((res or {}).get('service_response') or {}).get(entity, {}).get('items', [])
 
+    def entity(self, entity):
+        """The whole state object: state, attributes, last_changed."""
+        req = urllib.request.Request(self.api + '/states/' + entity, headers={'Authorization': 'Bearer ' + self.token})
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return json.loads(r.read())
+
+    def history(self, entity, start):
+        """Every recorded state of one entity since start (ISO time), attributes included."""
+        q = urllib.parse.urlencode({'filter_entity_id': entity, 'significant_changes_only': '0'})
+        req = urllib.request.Request(self.api + '/history/period/' + urllib.parse.quote(start) + '?' + q,
+                                     headers={'Authorization': 'Bearer ' + self.token})
+        with urllib.request.urlopen(req, timeout=max(self.timeout, 30)) as r:
+            rows = json.loads(r.read() or b'[]')
+        return rows[0] if rows else []
+
+    def call(self, domain, service, data):
+        return self._post(f'/services/{domain}/{service}', data)
+
     def add_ledger_item(self, entity, summary, due, description):
         self._post('/services/todo/add_item', {'entity_id': entity, 'item': summary, 'due_date': due,
                                                'description': description})
@@ -150,6 +176,12 @@ CREATE TABLE IF NOT EXISTS skills (skill TEXT PRIMARY KEY, ts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS active_stims (kind TEXT PRIMARY KEY, matches INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS decks (leader TEXT PRIMARY KEY, cards TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mastery (card_id TEXT PRIMARY KEY, xp INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY, ts TEXT NOT NULL, day TEXT NOT NULL, name TEXT,
+  sport TEXT, polyline TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS discoveries (place_id INTEGER PRIMARY KEY, ts TEXT NOT NULL, how TEXT NOT NULL,
+  activity_id TEXT, caps INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS near_misses (place_id INTEGER NOT NULL, activity_id TEXT NOT NULL, metres INTEGER NOT NULL,
+  PRIMARY KEY (place_id, activity_id));
 """
 
 
@@ -311,11 +343,13 @@ def stim_kind(item_id):
 
 # ---- the App ----------------------------------------------------------------------------------------
 class Ashfall:
-    def __init__(self, ha, save, cards, options, rng=None):
+    def __init__(self, ha, save, cards, options, rng=None, map_data=None):
         self.ha, self.save, self.cards, self.opts = ha, save, cards, options
         self.by_id = {c['id']: c for c in cards['cards']}
         self.rng = rng or secrets.SystemRandom()
         self.lock = threading.RLock()
+        self.map = map_data
+        self._route_sync = 0.0
 
     def price(self, pack):
         if pack == 'scrap_crate':
@@ -488,6 +522,7 @@ class Ashfall:
     # -- state --------------------------------------------------------------------------------------------
     def state(self):
         with self.lock:
+            self.sync_routes()
             entries = self.ledger()
             self.sync_drops(entries)
             earned = sum(e['caps'] for e in entries)
@@ -539,6 +574,156 @@ class Ashfall:
                 self.save.db.execute('INSERT INTO spends (ts, kind, caps, detail) VALUES (?, ?, ?, ?)',
                                      (now_iso(), 'refund', -spent, json.dumps({'refunded': spent})))
         return self.state()
+
+    # -- the wasteland map --------------------------------------------------------------------------------
+    def sports(self):
+        return {x.strip() for x in str(self.opts.get('map_sports') or '').split(',') if x.strip()}
+
+    def sync_routes(self, force=False):
+        """Read new activities from the Strava sensor (and, once, its history) and find places along them."""
+        ent = self.opts.get('activity_entity')
+        if not ent or not self.map:
+            return
+        if not force and time.time() - self._route_sync < ROUTE_SYNC_S:
+            return
+        self._route_sync = time.time()
+        rows = []
+        try:
+            rows.append(self.ha.entity(ent))
+        except (AttributeError, urllib.error.URLError, OSError, ValueError, KeyError):
+            pass
+        if not self.save.meta('routes_backfilled'):
+            start = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=BACKFILL_DAYS)).isoformat()
+            try:
+                rows += self.ha.history(ent, start)
+                with self.save.db:
+                    self.save.set_meta('routes_backfilled', now_iso())
+            except (AttributeError, urllib.error.URLError, OSError, ValueError, KeyError):
+                pass
+        known = {r[0] for r in self.save.db.execute('SELECT id FROM activities')}
+        sports = self.sports()
+        for st in rows:
+            a = (st or {}).get('attributes') or {}
+            aid, poly = str(a.get('activity_id') or ''), a.get('polyline') or ''
+            if not aid or not poly or aid in known or (sports and a.get('sport_type') not in sports):
+                continue
+            known.add(aid)
+            when = str(st.get('last_changed') or now_iso())
+            self._add_activity(aid, when, str(st.get('state') or ''), str(a.get('sport_type') or ''), poly)
+
+    def _found(self):
+        return {r[0] for r in self.save.db.execute('SELECT place_id FROM discoveries')}
+
+    def _add_activity(self, aid, when, name, sport, poly):
+        pts = wasteland.decode_polyline(poly)
+        day = when[:10]
+        found = self._found()
+        near = wasteland.places_near_route(self.map, pts, extra_m=wasteland.NEAR_MISS_M)
+        new = sorted((pid for pid, d in near.items()
+                      if pid not in found and d <= wasteland.RADIUS_M[self.map['by_id'][pid]['kind']]),
+                     key=lambda pid: near[pid])
+        with self.save.db:
+            self.save.db.execute('INSERT INTO activities VALUES (?, ?, ?, ?, ?, ?)', (aid, when, day, name, sport, poly))
+            for pid, d in near.items():
+                if pid not in found and pid not in new:
+                    self.save.db.execute('INSERT OR IGNORE INTO near_misses VALUES (?, ?, ?)', (pid, aid, int(d)))
+            if new:
+                self._pay_finds(new, 'route', aid, 'map:' + aid, day, name or 'a run')
+
+    def _pay_finds(self, pids, how, aid, src, day, what):
+        """Record finds and add one ledger item for them. Call inside a save transaction: a failed ledger
+        write rolls the finds back, so they are paid on the next try."""
+        pathfinder = 'pathfinder' in self.unlocked()
+        total, items, names = 0, [], []
+        for pid in pids:
+            p = self.map['by_id'][pid]
+            caps, its = wasteland.reward_for(p, pathfinder, self.rng)
+            total += caps
+            items += its
+            names.append(p['name'])
+            self.save.db.execute('INSERT OR IGNORE INTO discoveries VALUES (?, ?, ?, ?, ?)', (pid, now_iso(), how, aid, caps))
+        self.save.db.execute('DELETE FROM near_misses WHERE place_id IN (%s)' % ','.join('?' * len(pids)), pids)
+        if not any(e['src'] == src for e in self.ledger()):
+            shown = ', '.join(names[:4]) + (f' and {len(names) - 4} more' if len(names) > 4 else '')
+            desc = json.dumps({'v': 1, 'date': day, 'kind': 'discovery', 'caps': total, 'src': src, 'items': items,
+                               'note': f'Found on {what}: ' + ', '.join(names)})
+            self.ha.add_ledger_item(self.opts['ledger_entity'], f'+{total} caps · Found {shown}', day, desc)
+        try:
+            self.ha.call('input_number', 'set_value', {'entity_id': PLACES_HELPER, 'value': len(self._found())})
+        except (AttributeError, urllib.error.URLError, OSError, ValueError):
+            pass
+        return total
+
+    def claim(self, place_id):
+        """The claim button: a route that passed just outside the ring, or the phone standing at the place."""
+        if not self.map:
+            raise ValueError('No map data')
+        try:
+            pid = int(place_id)
+        except (TypeError, ValueError):
+            raise ValueError('unknown place')
+        p = self.map['by_id'].get(pid)
+        if not p:
+            raise ValueError('unknown place')
+        with self.lock:
+            if pid in self._found():
+                raise ValueError(f"{p['name']} is already found")
+            how = None
+            miss = self.save.db.execute('SELECT activity_id FROM near_misses WHERE place_id = ? ORDER BY metres LIMIT 1',
+                                        (pid,)).fetchone()
+            if miss:
+                how, aid = 'near-miss', miss[0]
+            elif self.opts.get('tracker_entity'):
+                aid = None
+                try:
+                    a = self.ha.entity(self.opts['tracker_entity']).get('attributes') or {}
+                    here = (float(a['latitude']), float(a['longitude']))
+                except (AttributeError, urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+                    raise ValueError("Can't read your phone's location from Home Assistant")
+                d = wasteland.dist_m(here, (p['lat'], p['lon']))
+                reach = wasteland.RADIUS_M[p['kind']] + max(wasteland.PHONE_SLACK_M, float(a.get('gps_accuracy') or 0))
+                if d > reach:
+                    far = f'{d / 1000:.1f} km' if d >= 1000 else f'{int(d)} m'
+                    raise ValueError(f"Your phone is {far} from {p['name']}: get within {int(reach)} m to claim it")
+                how = 'phone'
+            else:
+                raise ValueError('No route passed near enough, and no phone tracker is set in the App options')
+            with self.save.db:
+                caps = self._pay_finds([pid], how, aid, f'claim:{pid}', today(), p['name'])
+        return {'caps': caps, 'map': self.map_state(sync=False), 'state': self.state()}
+
+    def map_state(self, sync=True):
+        if not self.map:
+            return {'enabled': False, 'why': 'No map data in this build'}
+        with self.lock:
+            if sync:
+                self.sync_routes()
+            unlocked = self.unlocked()
+            db = self.save.db
+            found = {r[0]: {'ts': r[1], 'how': r[2], 'caps': r[3]}
+                     for r in db.execute('SELECT place_id, ts, how, caps FROM discoveries')}
+            regions = []
+            for i, r in enumerate(self.map['regions']):
+                ids = [p['id'] for p in self.map['place_list'] if p['region'] == i]
+                regions.append({'found': sum(1 for x in ids if x in found), 'total': len(ids)})
+            recent = [{'id': pid, 'name': self.map['by_id'][pid]['name'], 'ts': ts, 'how': how, 'caps': caps}
+                      for pid, ts, how, caps in db.execute(
+                          'SELECT place_id, ts, how, caps FROM discoveries ORDER BY ts DESC LIMIT 12')
+                      if pid in self.map['by_id']]
+            return {
+                'enabled': bool(self.opts.get('activity_entity')),
+                'why': '' if self.opts.get('activity_entity') else 'Set activity_entity in the App options to your Strava sensor',
+                'phone': bool(self.opts.get('tracker_entity')),
+                'fog_m': int(wasteland.FOG_RADIUS_M * (wasteland.SCOUTS_EYE if 'scouts_eye' in unlocked else 1)),
+                'radius_m': wasteland.RADIUS_M,
+                'routes': [{'id': a, 'day': d, 'name': n, 'sport': s, 'poly': pl}
+                           for a, d, n, s, pl in db.execute('SELECT id, day, name, sport, polyline FROM activities ORDER BY ts')],
+                'found': found,
+                'near': sorted({r[0] for r in db.execute('SELECT place_id FROM near_misses')} - set(found)),
+                'regions': regions,
+                'recent': recent,
+                'total': len(self.map['place_list']),
+            }
 
     # -- packs --------------------------------------------------------------------------------------------
     def open_pack(self, pack, faction=None):
@@ -658,6 +843,8 @@ def make_handler(app, www=WWW):
             path = self.path.split('?', 1)[0]
             if path == '/api/state':
                 return self._api(app.state)
+            if path == '/api/map':
+                return self._api(app.map_state)
             rel = path.lstrip('/') or 'index.html'
             full = os.path.realpath(os.path.join(root, rel))
             if not full.startswith(root + os.sep) or not os.path.isfile(full):
@@ -683,6 +870,7 @@ def make_handler(app, www=WWW):
                 '/api/pack': lambda: app.open_pack(str(body.get('pack')), body.get('faction')),
                 '/api/skill': lambda: app.unlock(str(body.get('skill'))),
                 '/api/respec': app.respec,
+                '/api/claim': lambda: app.claim(body.get('place')),
                 '/api/admin/refund_spending': app.refund_spending,  # not in the game UI
                 '/api/stim': lambda: app.use_stim(str(body.get('kind'))),
                 '/api/deck': lambda: app.save_deck(str(body.get('leader')), body.get('cards')),
@@ -700,7 +888,8 @@ def make_handler(app, www=WWW):
 def main():
     cards = load_cards()
     os.makedirs(DATA, exist_ok=True)
-    app = Ashfall(HomeAssistant(), Save(os.path.join(DATA, 'ashfall.db'), cards), cards, load_options())
+    app = Ashfall(HomeAssistant(), Save(os.path.join(DATA, 'ashfall.db'), cards), cards, load_options(),
+                  map_data=wasteland.load_map(WWW))
     srv = ThreadingHTTPServer(('0.0.0.0', PORT), make_handler(app))
     print('Ashfall listening on %d' % PORT, flush=True)
     srv.serve_forever()

@@ -36,6 +36,30 @@ Ledger items whose `items` list holds these are claimed once, the first time the
 A Stim sits in your kit until you press USE; it then lasts one duel (Endurance with Long Haul: three).
 What each Stim does in a duel is this App's own choice: the plan names the Stims but not their effects.
 
+## The wasteland map
+
+The **MAP** button opens Norfolk and Suffolk under fog. Your runs clear it.
+
+- **Routes** come from your Strava sensor (`activity_entity`, for example `sensor.training_recent_activity`
+  from the Strava integration), which carries each activity's route as a `polyline` attribute. The App checks
+  the sensor at most once a minute while you play. The first time, it also reads the last 30 days of that
+  sensor's history (as much as the recorder kept). Runs, trail runs, walks and hikes count (`map_sports`);
+  indoor activities have no route and are skipped.
+- **Places** are 2,238 villages, towns and landmarks from GeoNames. A place is found when a route passes
+  within its ring: 250 m of a village's centre, 400 m of a town or airfield, 300 m of wild ground, 120 m
+  of other landmarks. (The plan says 50 m; GeoNames points are often 50 to 100 m off, so the rings are wider.)
+- **Finds pay through the ledger**, one item per run: a village 5 caps and 5 Scrap Parts, a town 15 caps, a
+  landmark 25 caps and a random card (60% Salvage, 30% Rare, 9% Relic, 1% Legendary). About one place in 12
+  is a hidden **?**: 25 caps and a card of the rarity it holds. The App also sets
+  `input_number.ashfall_places_discovered`.
+- **Claim button**: a route that passed up to 200 m outside a place's ring can be claimed. With
+  `tracker_entity` set (your phone's `device_tracker`), you can also claim a place while standing at it.
+- **Regions**: ten regions with fixed difficulty tiers 1 to 4. Region fights and bosses come in a later version.
+- Scout's Eye clears fog 10% wider; Pathfinder adds 25 caps to every landmark find.
+
+Map data: places from [GeoNames](https://www.geonames.org/) (CC BY 4.0); land and roads from
+[Natural Earth](https://www.naturalearthdata.com/) (public domain). `tools/build_map.py` rebuilds `map.json`.
+
 ## Skill tree
 
 Points come from `input_number.ashfall_points_endurance`, `_strength` and `_recovery`, which your
@@ -44,8 +68,8 @@ and needs a tier 1 node in the branch, tier 3 costs 20 and needs a tier 2 node.
 
 | Branch | Skill | Tier | Effect |
 |---|---|---|---|
-| Endurance | Scout's Eye | 1 | Map: fog clears 10% wider (stored now, works once the map exists) |
-| Endurance | Pathfinder | 1 | Map: Explorer places pay +25 caps on first visit (stored, map later) |
+| Endurance | Scout's Eye | 1 | Map: fog clears 10% wider |
+| Endurance | Pathfinder | 1 | Map: landmarks pay +25 caps when found |
 | Endurance | Fleet Foot | 2 | Duel: your first Survivor gains Rush |
 | Endurance | Long Haul | 3 | Endurance Stims last 2 more duels |
 | Strength | Hardened | 1 | Duel: start with 2 Armour |
@@ -72,3 +96,6 @@ Home Assistant backups include it.
 | `scrap_crate_price` | 150 | Price of a Scrap Crate |
 | `rare_cache_price` | 900 | Price of a Rare Cache |
 | `hoard_price` | 5000 | Price of a Hoard |
+| `activity_entity` | (empty) | Strava sensor with a `polyline` attribute; empty turns the map's finds off |
+| `tracker_entity` | (empty) | Your phone's `device_tracker`, for claiming a place where you stand |
+| `map_sports` | `Run,TrailRun,Walk,Hike` | Strava sport types whose routes count |

@@ -880,7 +880,7 @@ function drawPlay() {
 
 // ---- Title: pick a leader --------------------------------------------------------------------
 const TITLE_CARD = i => ({ x: 70 + i * 290, y: 170, w: 270, h: 380 });
-const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 }, shop: { x: 896, y: 606, w: 130, h: 54 }, kit: { x: 1046, y: 606, w: 130, h: 54 } };
+const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 }, shop: { x: 896, y: 606, w: 130, h: 54 }, kit: { x: 1046, y: 606, w: 130, h: 54 }, map: { x: 300, y: 606, w: 130, h: 54 } };
 function leaderCard(L, r, sel) {
   const g = ctx, F = A.FACTION[L.f];
   if (sel) { g.save(); g.shadowColor = '#ffe14a'; g.shadowBlur = 30; A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 18); }, '#ffe14a', 0); g.restore(); }
@@ -997,7 +997,8 @@ function drawShop() {
 const BRANCHES = [['endurance', 'ENDURANCE', '#3aa040'], ['strength', 'STRENGTH', '#d9682b'], ['recovery', 'RECOVERY', '#3a7ac8']];
 const KIT_BTN = { back: { x: 40, y: 640, w: 150, h: 52 }, respec: { x: 330, y: 572, w: 290, h: 50 } };
 const STIM_INFO = { power: 'First Survivor you play: +2 attack', speed: 'First Survivor you play gains Rush', endurance: 'Your leader: +5 max HP' };
-const WHERE_TAG = { duel: 'DUEL', app: 'IN THE APP', map: 'MAP: COMING LATER', earnings: 'EARNINGS TASK' };
+const WHERE_TAG = { duel: 'DUEL', app: 'IN THE APP', map: 'MAP', maplater: 'MAP: COMING LATER', earnings: 'EARNINGS TASK' };
+const whereTag = n => n.where === 'map' && !['scouts_eye', 'pathfinder'].includes(n.id) ? WHERE_TAG.maplater : WHERE_TAG[n.where];
 let kitState = { pick: null };
 function goKit() { kitState = { pick: null }; live.msg = ''; scene = 'kit'; liveRefresh(); }
 function kitNodes() {
@@ -1049,7 +1050,7 @@ function drawKit() {
     body(s === 'owned' ? 'UNLOCKED' : `TIER ${n.tier} · ${sk.costs[n.tier]} PTS`, r.x + r.w - 10, r.y + 16, 12, ink, 'right');
     ctx.font = `13px ${A.BODY}`;
     A.wrap(ctx, n.txt, r.w - 24).slice(0, 2).forEach((l, i) => body(l, r.x + 12, r.y + 42 + i * 16, 13, ink));
-    body(pick ? 'TAP AGAIN TO UNLOCK' : WHERE_TAG[n.where], r.x + 12, r.y + r.h - 10, 11, pick ? '#a8201a' : (s === 'owned' ? '#fff3dc' : '#5a4a3a'));
+    body(pick ? 'TAP AGAIN TO UNLOCK' : whereTag(n), r.x + 12, r.y + r.h - 10, 11, pick ? '#a8201a' : (s === 'owned' ? '#fff3dc' : '#5a4a3a'));
   }
   const canRespec = sk.unlocked.length > 0;
   button(KIT_BTN.respec, kitState.pick === 'respec' ? 'TAP AGAIN: RESPEC' : sk.free_respec ? 'RESPEC · FREE THIS SEASON' : `RESPEC · ${sk.respec_price} CAPS`, '#6a5a4a', canRespec, kitState.pick === 'respec', 17);
@@ -1076,6 +1077,265 @@ function drawKit() {
   A.outlinedText(ctx, 'Esc: back', 640, 700, 14, '#fff3dc', 'center', FONT, A.INK, 3);
 }
 
+// ---- The wasteland map (App only for finds; the map itself loads anywhere) ---------------------------
+// Positions are metres on a flat projection: fine for two counties.
+const MLAT0 = 52.45, MX = 111320 * Math.cos(MLAT0 * Math.PI / 180), MY = 110570;
+const proj = (lat, lon) => [lon * MX, -lat * MY];
+const MAP_VIEW = { x: 16, y: 84, w: 904, h: 560 };
+const MAP_BTN = { back: { x: 16, y: 656, w: 130, h: 52 }, zin: { x: 862, y: 96, w: 46, h: 46 }, zout: { x: 862, y: 148, w: 46, h: 46 },
+  fit: { x: 806, y: 96, w: 50, h: 46 }, claim: { x: 960, y: 590, w: 296, h: 54 } };
+const KIND_LABEL = { village: 'Village', town: 'Town', fort: 'Ruin', rail: 'Rail halt', air: 'Airstrip', beacon: 'Beacon', wild: 'Wild ground', spot: 'Landmark' };
+const KIND_COL = { village: '#efe3c6', town: '#fff3dc', fort: '#d9682b', rail: '#9aa0a2', air: '#7fd0ff', beacon: '#ffe14a', wild: '#8fe33a', spot: '#e86ad9' };
+const LANDMARK = new Set(['fort', 'rail', 'air', 'beacon', 'wild', 'spot']);
+const wl = { data: null, st: null, view: null, sel: null, msg: '', busy: false, routes: [], regionImg: null, fog: null, loading: false };
+
+function decodePoly(s) {
+  const pts = []; let i = 0, lat = 0, lon = 0;
+  while (i < s.length) {
+    const v = [];
+    for (let k = 0; k < 2; k++) {
+      let shift = 0, res = 0, b;
+      do { b = s.charCodeAt(i++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && i < s.length);
+      v.push(res & 1 ? ~(res >> 1) : res >> 1);
+    }
+    lat += v[0]; lon += v[1]; pts.push(proj(lat / 1e5, lon / 1e5));
+  }
+  return pts;
+}
+// Villages a route's cleared fog has uncovered (found or not), worked out once per route load.
+function setRoutes(routes) {
+  wl.routes = routes.map(r => ({ ...r, pts: decodePoly(r.poly) }));
+  const r2 = fogM() ** 2, near = new Set();
+  const pts = wl.routes.flatMap(r => r.pts);
+  if (wl.data && pts.length) {
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), pad = fogM();
+    const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
+    for (const p of wl.data.list) if (p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1 && pts.some(q => (q[0] - p.x) ** 2 + (q[1] - p.y) ** 2 < r2)) near.add(p.id);
+  }
+  wl.cleared = near;
+}
+async function loadMap() {
+  if (wl.loading) return; wl.loading = true;
+  try {
+    if (!wl.data) {
+      const d = await (await fetch('map.json')).json();
+      const F = d.places_fields;
+      d.list = d.places.map(p => { const o = {}; F.forEach((k, i) => { o[k] = p[i]; }); [o.x, o.y] = proj(o.lat, o.lon); return o; });
+      d.byId = new Map(d.list.map(p => [p.id, p]));
+      d.landP = d.land.map(l => ({ home: l.home, pts: l.ring.map(([lo, la]) => proj(la, lo)) }));
+      d.roadP = d.roads.map(r => r.line.map(([lo, la]) => proj(la, lo)));
+      d.regions.forEach(r => { [r.x, r.y] = proj(r.lat, r.lon); });
+      wl.data = d; wl.regionImg = regionRaster(d);
+      if (!wl.view) mapFit();
+    }
+    if (live.on) { wl.st = await api('api/map'); setRoutes(wl.st.routes); if (!wl.fitted) { mapFit(); wl.fitted = true; } }
+  } catch (e) { wl.msg = 'Map: ' + e.message; }
+  wl.loading = false;
+}
+function goMap() { wl.sel = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
+// Each region's colour on a coarse grid, drawn under the land clip.
+function regionRaster(d) {
+  const [lo0, la0, lo1, la1] = d.bbox, cw = 240, ch = 200, c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  const g = c.getContext('2d'), img = g.createImageData(cw, ch);
+  const rgb = d.regions.map(r => [1, 3, 5].map(i => parseInt(r.colour.slice(i, i + 2), 16)));
+  for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
+    const lat = la1 - (j + 0.5) / ch * (la1 - la0), lon = lo0 + (i + 0.5) / cw * (lo1 - lo0);
+    let best = 0, bd = Infinity;
+    d.regions.forEach((r, k) => { const dd = Math.hypot((lon - r.lon) * 0.61, lat - r.lat) / r.weight; if (dd < bd) { bd = dd; best = k; } });
+    const o = (j * cw + i) * 4; img.data.set([...rgb[best], 255], o);
+  }
+  g.putImageData(img, 0, 0);
+  const [x0, y0] = proj(la1, lo0), [x1, y1] = proj(la0, lo1);
+  return { c, x0, y0, x1, y1 };
+}
+// view: centre (cx, cy) in metres and scale in screen px per metre
+function mapFit() {
+  const d = wl.data; if (!d) return;
+  let pts = wl.routes.flatMap(r => r.pts);
+  if (!pts.length) pts = d.list.filter(p => p.region === 0).map(p => [p.x, p.y]);
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const s = Math.min(MAP_VIEW.w / Math.max(4000, (x1 - x0) * 1.4), MAP_VIEW.h / Math.max(4000, (y1 - y0) * 1.4));
+  wl.view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s };
+}
+const MIN_S = 0.0025, MAX_S = 0.4; // whole of both counties .. a few streets
+function mapZoom(f, sx = MAP_VIEW.x + MAP_VIEW.w / 2, sy = MAP_VIEW.y + MAP_VIEW.h / 2) {
+  const v = wl.view; if (!v) return;
+  const [mx, my] = toWorld(sx, sy), s = Math.max(MIN_S, Math.min(MAX_S, v.s * f));
+  v.cx = mx - (sx - MAP_VIEW.x - MAP_VIEW.w / 2) / s; v.cy = my - (sy - MAP_VIEW.y - MAP_VIEW.h / 2) / s; v.s = s;
+}
+const toScreen = (x, y) => { const v = wl.view; return [MAP_VIEW.x + MAP_VIEW.w / 2 + (x - v.cx) * v.s, MAP_VIEW.y + MAP_VIEW.h / 2 + (y - v.cy) * v.s]; };
+const toWorld = (sx, sy) => { const v = wl.view; return [v.cx + (sx - MAP_VIEW.x - MAP_VIEW.w / 2) / v.s, v.cy + (sy - MAP_VIEW.y - MAP_VIEW.h / 2) / v.s]; };
+// Pan with one finger or the mouse, pinch or wheel to zoom. Taps still reach the scene through mouse.q.
+const mapPtrs = new Map();
+canvas.addEventListener('pointerdown', e => { if (scene === 'map') { const p = toLogical(e); if (inside(MAP_VIEW, p.x, p.y)) mapPtrs.set(e.pointerId, p); } });
+canvas.addEventListener('pointermove', e => {
+  if (scene !== 'map' || !mapPtrs.has(e.pointerId) || !wl.view) return;
+  const p = toLogical(e), prev = mapPtrs.get(e.pointerId);
+  if (mapPtrs.size === 1 && mouse.moved) { wl.view.cx -= (p.x - prev.x) / wl.view.s; wl.view.cy -= (p.y - prev.y) / wl.view.s; }
+  else if (mapPtrs.size === 2) {
+    const other = [...mapPtrs.entries()].find(([id]) => id !== e.pointerId)[1];
+    const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(p.x - other.x, p.y - other.y);
+    if (d0 > 4) mapZoom(d1 / d0, (p.x + other.x) / 2, (p.y + other.y) / 2);
+    mouse.moved = true;
+  }
+  mapPtrs.set(e.pointerId, p);
+});
+const mapLift = e => mapPtrs.delete(e.pointerId);
+addEventListener('pointerup', mapLift); addEventListener('pointercancel', mapLift);
+canvas.addEventListener('wheel', e => { if (scene !== 'map') return; e.preventDefault(); const p = toLogical(e); mapZoom(Math.exp(-e.deltaY * 0.0015), p.x, p.y); }, { passive: false });
+
+const isFound = p => !!(wl.st && wl.st.found[p.id]);
+const isNear = p => !!(wl.st && wl.st.near.includes(p.id));
+const fogM = () => (wl.st ? wl.st.fog_m : 350);
+const cleared = p => !!(wl.cleared && wl.cleared.has(p.id));
+// What shows above the fog: finds, near misses, hidden "?" places, landmarks (as rumours) and towns.
+const aboveFog = p => isFound(p) || isNear(p) || p.hidden || LANDMARK.has(p.kind) || p.kind === 'town';
+function mapTap(x, y) {
+  if (inside(MAP_BTN.back, x, y)) { scene = 'title'; return; }
+  if (inside(MAP_BTN.zin, x, y)) { mapZoom(1.6); return; }
+  if (inside(MAP_BTN.zout, x, y)) { mapZoom(1 / 1.6); return; }
+  if (inside(MAP_BTN.fit, x, y)) { mapFit(); return; }
+  if (wl.sel && inside(MAP_BTN.claim, x, y)) { mapClaim(wl.sel); return; }
+  if (!inside(MAP_VIEW, x, y) || !wl.data || !wl.view) return;
+  let best = null, bd = 22;
+  for (const p of wl.data.list) {
+    const [sx, sy] = toScreen(p.x, p.y), d = Math.hypot(sx - x, sy - y);
+    if (d < bd && (aboveFog(p) || (wl.view.s > 0.02 && cleared(p)))) { bd = d; best = p; }
+  }
+  wl.sel = best; wl.msg = ''; if (best) sfx.click();
+}
+async function mapClaim(p) {
+  if (wl.busy || !live.on || isFound(p)) return;
+  wl.busy = true; wl.msg = '';
+  try {
+    const r = await api('api/claim', { place: p.id });
+    wl.st = r.map; setRoutes(r.map.routes); liveSet(r.state); wl.msg = `+${r.caps} caps: ${p.name} found`; sfx.power();
+  } catch (e) { wl.msg = e.message; sfx.nope(); }
+  wl.busy = false;
+}
+function placeIcon(g, p, sx, sy, found, dim) {
+  const col = found ? KIND_COL[p.kind] : dim ? 'rgba(40,30,22,0.6)' : '#b8ab92';
+  if (p.kind === 'village') { A.inkFill(g, () => { g.beginPath(); g.arc(sx, sy, found ? 6 : 4.5, 0, 7); }, col, 2); return; }
+  if (p.kind === 'town') { A.inkFill(g, () => { g.beginPath(); g.rect(sx - 7, sy - 7, 14, 14); }, col, 2.5); return; }
+  A.inkFill(g, () => A.burstPath(g, sx, sy, found ? 11 : 9, found ? 7 : 6, 6, 0.2), col, 2.5);
+}
+function drawMap() {
+  const g = ctx, d = wl.data, V = MAP_VIEW;
+  ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+  A.outlinedText(g, 'THE WASTELAND', 330, 50, 44, '#fff3dc', 'center', FONT, A.INK, 8);
+  if (live.on) capsBadge();
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(V.x - 4, V.y - 4, V.w + 8, V.h + 8, 12); }, '#2d4a52', 4);
+  if (!d || !wl.view) { A.outlinedText(g, wl.msg || 'Loading the map...', V.x + V.w / 2, V.y + V.h / 2, 24, '#fff3dc', 'center', FONT, A.INK, 4); return drawMapSide(); }
+  const v = wl.view, path = pts => { pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? g.lineTo(sx, sy) : g.moveTo(sx, sy); }); };
+  g.save(); g.beginPath(); g.roundRect(V.x, V.y, V.w, V.h, 10); g.clip();
+  A.hatchRect(g, V.x, V.y, V.w, V.h, 'rgba(255,255,255,0.05)', 14);
+  for (const l of d.landP) { g.beginPath(); path(l.pts); g.closePath(); g.fillStyle = l.home ? '#d8c497' : '#8a7a5a'; g.fill(); g.strokeStyle = A.INK; g.lineWidth = 2.5; g.stroke(); }
+  // region tint, clipped to the two counties
+  g.save(); g.beginPath(); for (const l of d.landP) if (l.home) { path(l.pts); g.closePath(); } g.clip();
+  const R = wl.regionImg, [rx0, ry0] = toScreen(R.x0, R.y0), [rx1, ry1] = toScreen(R.x1, R.y1);
+  g.globalAlpha = 0.33; g.imageSmoothingEnabled = false; g.drawImage(R.c, rx0, ry0, rx1 - rx0, ry1 - ry0); g.imageSmoothingEnabled = true; g.globalAlpha = 1;
+  g.restore();
+  g.strokeStyle = 'rgba(70,50,35,0.75)'; g.lineWidth = Math.max(1.5, Math.min(5, v.s * 120)); g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const r of d.roadP) { g.beginPath(); path(r); g.stroke(); }
+  // places under the fog
+  if (v.s > 0.006) for (const p of d.list) if (!aboveFog(p) && cleared(p)) { const [sx, sy] = toScreen(p.x, p.y); if (sx > V.x - 10 && sx < V.x + V.w + 10 && sy > V.y - 10 && sy < V.y + V.h + 10) placeIcon(g, p, sx, sy, false, false); }
+  // the fog, cleared along routes and around finds
+  if (!wl.fog || wl.fog.width !== V.w) { wl.fog = document.createElement('canvas'); wl.fog.width = V.w; wl.fog.height = V.h; }
+  const fg = wl.fog.getContext('2d');
+  fg.globalCompositeOperation = 'source-over'; fg.clearRect(0, 0, V.w, V.h);
+  fg.fillStyle = 'rgba(38,28,22,0.66)'; fg.fillRect(0, 0, V.w, V.h);
+  fg.globalCompositeOperation = 'destination-out'; fg.lineCap = 'round'; fg.lineJoin = 'round';
+  fg.shadowColor = '#000'; fg.shadowBlur = 18; fg.strokeStyle = '#000'; fg.fillStyle = '#000';
+  fg.lineWidth = Math.max(6, fogM() * 2 * v.s);
+  for (const r of wl.routes) { fg.beginPath(); r.pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? fg.lineTo(sx - V.x, sy - V.y) : fg.moveTo(sx - V.x, sy - V.y); }); fg.stroke(); }
+  if (wl.st) for (const id of Object.keys(wl.st.found)) { const p = d.byId.get(+id); if (!p) continue; const [sx, sy] = toScreen(p.x, p.y); fg.beginPath(); fg.arc(sx - V.x, sy - V.y, Math.max(8, (wl.st.radius_m[p.kind] || 200) * v.s), 0, 7); fg.fill(); }
+  g.drawImage(wl.fog, V.x, V.y);
+  // your routes
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const r of wl.routes) { g.beginPath(); path(r.pts); g.strokeStyle = A.INK; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#f2a020'; g.lineWidth = 3; g.stroke(); }
+  // places above the fog
+  const t = performance.now() / 1000, far = v.s < 0.008, labels = [];
+  const label = (s, x, y, size, col) => { // skip a label that would overlap one already drawn
+    g.font = `${size}px ${FONT}`; const w = g.measureText(s).width + 6, r = { x: x - w / 2, y: y - size, w, h: size + 4 };
+    if (labels.some(o => r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h)) return;
+    labels.push(r); A.outlinedText(g, s, x, y, size, col, 'center', FONT, A.INK, 3);
+  };
+  const order = [...d.list].sort((a, b) => (isFound(b) - isFound(a)) || ((b.kind === 'town') - (a.kind === 'town')));
+  for (const p of order) {
+    if (!aboveFog(p)) continue;
+    const [sx, sy] = toScreen(p.x, p.y);
+    if (sx < V.x - 20 || sx > V.x + V.w + 20 || sy < V.y - 20 || sy > V.y + V.h + 20) continue;
+    const found = isFound(p);
+    if (far && !found && !isNear(p)) { // county view: small marks only
+      if (p.hidden) A.inkFill(g, () => { g.beginPath(); g.arc(sx, sy, 3.5, 0, 7); }, '#ffe14a', 1.5);
+      else if (p.kind === 'town') A.inkFill(g, () => { g.beginPath(); g.rect(sx - 4, sy - 4, 8, 8); }, '#fff3dc', 1.5);
+      continue;
+    }
+    if (p.hidden && !found) {
+      A.inkFill(g, () => A.burstPath(g, sx, sy, 12, 8, 8, 0.2), '#ffe14a', 2.5);
+      A.outlinedText(g, '?', sx, sy + 1, 15, A.INK, 'center', FONT, '#fff', 1.5);
+    } else if (isNear(p) && !found) {
+      g.save(); g.shadowColor = '#ffe14a'; g.shadowBlur = 10 + Math.sin(t * 5) * 6; placeIcon(g, p, sx, sy, false, false); g.restore();
+    } else if (p.kind === 'town' && !found) {
+      if (v.s > 0.006) placeIcon(g, p, sx, sy, false, false);
+    } else placeIcon(g, p, sx, sy, found, !found);
+  }
+  // labels last, most important first, without overlaps
+  if (v.s < 0.03) for (const r of d.regions) { const [sx, sy] = toScreen(r.x, r.y); label(r.name.toUpperCase(), sx, sy, 18, '#fff3dc'); label(`TIER ${r.tier}`, sx, sy + 18, 13, r.colour); }
+  for (const p of order) {
+    const found = isFound(p), named = found || isNear(p) || p.kind === 'town' || (cleared(p) && v.s > 0.03);
+    if (!named || (!found && p.kind !== 'town' && v.s < 0.012) || (p.kind === 'town' && v.s < 0.004)) continue;
+    const [sx, sy] = toScreen(p.x, p.y);
+    if (sx < V.x || sx > V.x + V.w || sy < V.y + 14 || sy > V.y + V.h) continue;
+    label(p.name, sx, sy - 12, p.kind === 'town' ? 15 : 13, found ? '#fff3dc' : '#cfc3ad');
+  }
+  if (wl.sel) { const [sx, sy] = toScreen(wl.sel.x, wl.sel.y); g.strokeStyle = '#ffe14a'; g.lineWidth = 3; g.beginPath(); g.arc(sx, sy, 17 + Math.sin(t * 6) * 2, 0, 7); g.stroke(); }
+  g.restore();
+  // scale bar
+  const km = [0.5, 1, 2, 5, 10, 20, 50].find(k => k * 1000 * v.s > 60) || 50, bw = km * 1000 * v.s;
+  A.inkFill(g, () => { g.beginPath(); g.rect(V.x + 14, V.y + V.h - 24, bw, 8); }, '#fff3dc', 2);
+  A.outlinedText(g, `${km} KM`, V.x + 14 + bw / 2, V.y + V.h - 34, 12, '#fff3dc', 'center', FONT, A.INK, 3);
+  button(MAP_BTN.zin, '+', '#6a5a4a', true, false, 26); button(MAP_BTN.zout, '-', '#6a5a4a', true, false, 26); button(MAP_BTN.fit, 'FIT', '#6a5a4a', true, false, 14);
+  drawMapSide();
+}
+function drawMapSide() {
+  const g = ctx, st = wl.st, d = wl.data, X = 944;
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(X - 8, 84, 336, 566, 12); }, '#efe3c6', 4);
+  button(MAP_BTN.back, 'BACK', '#6a5a4a', true, false, 22);
+  A.outlinedText(g, 'Drag to move · pinch, wheel or +/- to zoom · tap a place', 540, 684, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  if (d) body(d.credit, 540, 704, 10, '#fff3dc', 'center');
+  if (!live.on) { ['The map needs the Home Assistant App:', 'your Strava runs clear the fog and', 'find places that pay caps and cards.'].forEach((l, i) => body(l, X + 6, 130 + i * 24, 15, A.INK)); return; }
+  if (!st) { body('Reading your runs...', X + 6, 130, 16, A.INK); return; }
+  if (!st.enabled) { body(st.why, X + 6, 130, 13, '#a8201a'); }
+  const p = wl.sel;
+  if (p) {
+    const found = st.found[p.id], R = d.regions[p.region], hiddenNow = p.hidden && !found, rumour = !found && LANDMARK.has(p.kind) && !isNear(p);
+    A.outlinedText(g, (hiddenNow ? '? ? ?' : rumour ? `UNKNOWN ${KIND_LABEL[p.kind].toUpperCase()}` : p.name.toUpperCase()).slice(0, 26), X + 160, 118, 21, '#fff', 'center', FONT, A.INK, 4);
+    const lines = [`${hiddenNow ? 'Hidden cache' : KIND_LABEL[p.kind]} · ${R.name}, tier ${R.tier}`,
+      found ? `Found ${found.ts.slice(0, 10)}${found.how !== 'route' ? ' (' + found.how + ')' : ''}: +${found.caps} caps` : isNear(p) ? 'A run passed close: claim it' : 'Not found yet',
+      hiddenNow ? `Holds a ${p.hidden.toUpperCase()} card and 25 caps` : LANDMARK.has(p.kind) ? `Pays 25 caps and a card${live.st.skills.unlocked.includes('pathfinder') ? ' (+25 Pathfinder)' : ''}` : `Pays ${p.kind === 'town' ? 15 : 5} caps and 5 Scrap Parts`,
+      `Counts when a run passes within ${st.radius_m[p.kind]} m`];
+    lines.forEach((l, i) => body(l, X + 6, 154 + i * 26, 14, i === 1 && isNear(p) && !found ? '#a8201a' : A.INK));
+    if (!found) button(MAP_BTN.claim, wl.busy ? 'CLAIMING...' : st.phone || isNear(p) ? 'CLAIM: I WAS HERE' : 'CLAIM', '#d9682b', !wl.busy, isNear(p), 20);
+    body(isNear(p) ? 'A route passed just outside the ring.' : st.phone ? 'Claim uses your phone\'s location now.' : '', X + 6, 572, 12, '#5a4a3a');
+  } else {
+    A.outlinedText(g, `${Object.keys(st.found).length} / ${st.total} PLACES FOUND`, X + 160, 116, 20, '#fff', 'center', FONT, A.INK, 4);
+    d.regions.forEach((r, i) => {
+      const y = 146 + i * 30, s = st.regions[i];
+      A.inkFill(g, () => { g.beginPath(); g.arc(X + 10, y, 7, 0, 7); }, r.colour, 2);
+      body(r.name, X + 24, y + 1, 14, A.INK);
+      body(`T${r.tier} · ${s.found}/${s.total}`, X + 312, y + 1, 12, '#5a4a3a', 'right');
+    });
+    body('RECENT FINDS', X + 6, 456, 14, A.INK);
+    if (!st.recent.length) body(st.routes.length ? 'No finds yet: try a new route.' : 'No runs read yet.', X + 6, 480, 13, '#5a4a3a');
+    st.recent.slice(0, 5).forEach((f, i) => { body(f.name, X + 6, 480 + i * 22, 13, A.INK); body(`+${f.caps}`, X + 312, 480 + i * 22, 13, '#3aa040', 'right'); });
+    body(`${st.routes.length} run${st.routes.length === 1 ? '' : 's'} read · bosses arrive in a later update`, X + 6, 630, 11, '#5a4a3a');
+  }
+  if (wl.msg) A.outlinedText(g, wl.msg, 540, 664, 15, '#ffe14a', 'center', FONT, A.INK, 4);
+}
+
 // ---- Scene table ---------------------------------------------------------------------------------
 const scenes = {
   figures: {
@@ -1100,6 +1360,7 @@ const scenes = {
         else if (scene === 'title' && inside(TITLE_BTN.deck, m.x, m.y)) goDeck();
         else if (scene === 'title' && live.on && inside(TITLE_BTN.shop, m.x, m.y)) goShop();
         else if (scene === 'title' && live.on && inside(TITLE_BTN.kit, m.x, m.y)) goKit();
+        else if (scene === 'title' && inside(TITLE_BTN.map, m.x, m.y)) goMap();
       }
       mouse.q.length = 0;
       if (scene !== 'title') return;
@@ -1109,6 +1370,7 @@ const scenes = {
       if (pressed('KeyD')) goDeck();
       else if (pressed('KeyS') && live.on) goShop();
       else if (pressed('KeyK') && live.on) goKit();
+      else if (pressed('KeyW')) goMap();
       else if (pressed('Enter') || pressed('Space')) startMulligan();
     },
     draw() {
@@ -1118,13 +1380,14 @@ const scenes = {
       D.leaders.forEach((L, i) => leaderCard(L, TITLE_CARD(i), L.id === chosenLeader));
       button(TITLE_BTN.fight, 'FIGHT', '#d9682b', true, true, 36);
       button(TITLE_BTN.deck, 'EDIT DECK', '#2f8f9d', true, false, 22);
+      button(TITLE_BTN.map, 'MAP', '#5a6ab8', true, false, 22);
       if (live.on) {
         button(TITLE_BTN.shop, 'SHOP', '#3aa040', true, false, 22);
         button(TITLE_BTN.kit, 'KIT', '#a06a20', true, false, 22);
         capsBadge();
         const kl = kitLine();
         if (kl) A.outlinedText(ctx, kl, 640, 578, 15, '#8fe33a', 'center', FONT, A.INK, 3);
-        A.outlinedText(ctx, 'Enter: fight  D: deck  S: shop  K: kit', 1180, 676, 12, '#fff3dc', 'center', FONT, A.INK, 3);
+        A.outlinedText(ctx, 'Enter: fight  D: deck  S: shop  K: kit  W: map', 1170, 676, 12, '#fff3dc', 'center', FONT, A.INK, 3);
       } else A.outlinedText(ctx, 'Enter: fight   D: deck   Arrows: leader', 1070, 632, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[0], 640, 686, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[1], 640, 706, 14, '#fff3dc', 'center', FONT, A.INK, 3);
@@ -1195,6 +1458,16 @@ const scenes = {
       else if (pressed('Escape')) scene = 'title';
     },
     draw() { drawShop(); },
+  },
+  map: {
+    update() {
+      for (const m of mouse.q) if (m.t === 'up' && !m.moved) mapTap(m.x, m.y);
+      mouse.q.length = 0;
+      if (pressed('Escape')) scene = 'title';
+      if (pressed('Equal') || pressed('NumpadAdd')) mapZoom(1.6);
+      if (pressed('Minus') || pressed('NumpadSubtract')) mapZoom(1 / 1.6);
+    },
+    draw() { drawMap(); },
   },
   kit: {
     update() {
