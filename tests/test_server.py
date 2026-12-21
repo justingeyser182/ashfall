@@ -803,7 +803,8 @@ class TravelTests(unittest.TestCase):
         p = self.target(st)
         pre = app.travel_preview({'place': p['id']})
         self.assertGreater(pre['km'], wasteland.dist_m(tuple(st['scout']), (p['lat'], p['lon'])) / 1000 * 0.9)
-        self.assertIn(p['id'], [x['id'] for x in pre['places']])
+        self.assertNotIn('places', pre)  # the fog keeps what is on the way secret
+        self.assertNotIn('caches', pre)
         self.assertEqual(app.map_state(sync=False)['wallet'], st['wallet'])  # a preview costs nothing
         if not pre['afford']:
             self.skipTest('the nearest village is further than two test runs')

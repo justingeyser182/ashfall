@@ -70,15 +70,21 @@ The **MAP** button opens Norfolk and Suffolk under fog. Your runs clear it.
 Every kilometre of a run the App reads goes into your **km wallet** (the blue badge on the map). Spend it to
 send your **scout** (the hooded pin) anywhere on the map, along real roads and paths:
 
-- **Tap open ground**, or pick a place, cache or the raid stronghold and press **SEND SCOUT HERE**. The App
-  routes your scout from where it stands along OpenStreetMap roads, lanes, tracks and footpaths (no motorways,
-  driveways or car parks) and shows the way, its length and what lies on it. **GO** spends that many km.
+- **Tap open ground**, or pick a place you can see and press **SEND SCOUT HERE**. The App routes your scout
+  from where it stands along OpenStreetMap roads, lanes, tracks and footpaths (no motorways, driveways or car
+  parks) and shows the way and its length. What lies on it stays secret. **GO** spends that many km.
+- **The camera stays on your scout**: the map opens centred on it, zooms around it, and follows it dead centre
+  while it walks. Drag to look around (a swipe glides on); planning a trip glides back to the scout and zooms
+  out until the whole way fits. **ME** (it glows when you have wandered off) comes back to the scout.
 - **Same rewards as running there**: places within their ring on the way are found and paid through the
   ledger, caches within 150 m are dug up, and the stronghold within 1 km is stormed. A trip clears fog too.
 - **Real runs only**: back-road and new-ground caps, landmark salvage and encounters still come only from runs
   you did for real. A trip doesn't count as new ground, so running it later still pays.
 - Your scout starts at the middle of your runs and stays where its last trip ended. Runs you had before the
   wallet existed count. One trip is at most 60 km; a tap more than 1.5 km from any road or path is refused.
+- **The fog stays fog**: under it you see roads and nothing else. No places, hidden "?" marks, cache circles or
+  stronghold show until a run or a trip clears that ground. The fog lifts behind your scout as it walks, and
+  what it found shows when it arrives.
 - The map draws the real roads: main roads at county zoom, minor roads and lanes closer in, and tracks and
   footpaths (dashed) at street level. **ME** jumps to your scout.
 
@@ -103,8 +109,8 @@ week, so extra distance past the cap earns nothing.
 Each week (Monday to Sunday) brings:
 
 - **Treasure caches**: three caches buried at quiet places 2 to 12 km from the middle of your runs, at least
-  500 m from a major road. The map shows a 400 m gold circle with the cache somewhere inside; run within
-  150 m of it to dig it up: 30 caps and a card (60% Rare, 30% Relic, 5% Legendary). Unfound caches go at the
+  500 m from a major road. They stay hidden under the fog: nothing marks them. Run (or send your scout) within
+  150 m of one to dig it up: 30 caps and a card (60% Rare, 30% Relic, 5% Legendary). Unfound caches go at the
   week's end.
 - **A bounty**: one of cover 10 km of back roads, run 8 km of new ground, find 3 new places, or pass through a
   named village 3 to 10 km away. 60 to 75 caps.

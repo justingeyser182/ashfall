@@ -1336,7 +1336,7 @@ const MAP_BTN = { back: { x: 16, y: 656, w: 130, h: 52 }, zin: { x: 862, y: 96, 
 const KIND_LABEL = { village: 'Village', town: 'Town', fort: 'Ruin', rail: 'Rail halt', air: 'Airstrip', beacon: 'Beacon', wild: 'Wild ground', spot: 'Landmark' };
 const KIND_COL = { village: '#efe3c6', town: '#fff3dc', fort: '#d9682b', rail: '#9aa0a2', air: '#7fd0ff', beacon: '#ffe14a', wild: '#8fe33a', spot: '#e86ad9' };
 const LANDMARK = new Set(['fort', 'rail', 'air', 'beacon', 'wild', 'spot']);
-const wl = { data: null, st: null, view: null, sel: null, pick: null, trip: null, anim: null, tab: 'week', msg: '', busy: false, routes: [], trips: [], regionImg: null, fog: null, loading: false };
+const wl = { data: null, st: null, view: null, sel: null, pick: null, trip: null, anim: null, follow: true, zs: null, fling: null, camT: 0, tab: 'week', msg: '', busy: false, routes: [], trips: [], regionImg: null, fog: null, loading: false };
 const MAP_TAB = { week: { x: 944, y: 92, w: 154, h: 34 }, regions: { x: 1106, y: 92, w: 154, h: 34 } };
 const regionRow = i => ({ x: 944, y: 146 + i * 30 - 14, w: 320, h: 28 });
 const foeName = id => (D.leaderById[id] || { name: id }).name;
@@ -1365,7 +1365,7 @@ function setRoutes(routes) {
     const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
     for (const p of wl.data.list) if (p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1 && pts.some(q => (q[0] - p.x) ** 2 + (q[1] - p.y) ** 2 < r2)) near.add(p.id);
   }
-  wl.cleared = near;
+  wl.cleared = near; wl.clearMemo = null;
 }
 // ---- Real roads (OpenStreetMap, via Overture Maps): main roads at once, the rest in tiles as you zoom ----
 // Class codes follow roads/z0.json "classes". [width at street zoom, colour, dashed, ink casing]
@@ -1409,21 +1409,29 @@ function roadLayers(v) {
   }
   return layers;
 }
-// Roads go on their own canvas, redrawn only when the view or the loaded tiles change.
+// Roads go on their own canvas, drawn a margin wider than the view. Panning, gliding and small zooms just move
+// and scale that picture; it is redrawn only when the view leaves the margin, zooms a lot or new tiles arrive.
+const ROAD_PAD = 0.35; // margin on each side, as a share of the view
 function drawRoads(g) {
   const v = wl.view, V = MAP_VIEW; if (!rd.z0) { loadRoads(); return; }
-  const layers = roadLayers(v), key = `${v.cx.toFixed(1)},${v.cy.toFixed(1)},${v.s.toFixed(5)},${layers.length},${devicePixelRatio},${view.z}`;
-  const r = (devicePixelRatio || 1) * viewScale * view.z;
+  const layers = roadLayers(v), r = (devicePixelRatio || 1) * viewScale * view.z;
   if (!rd.cache) rd.cache = document.createElement('canvas');
-  const c = rd.cache;
-  if (rd.key !== key) {
-    rd.key = key;
-    c.width = Math.round(V.w * r); c.height = Math.round(V.h * r);
+  const c = rd.cache, C = rd.at;
+  const stale = !C || C.n !== layers.length || C.r !== r || Math.abs(Math.log(v.s / C.s)) > 0.22 ||
+    Math.abs(v.cx - C.cx) * v.s > V.w * ROAD_PAD * 0.8 || Math.abs(v.cy - C.cy) * v.s > V.h * ROAD_PAD * 0.8 || rd.key === '';
+  if (stale) {
+    rd.key = 'ok'; rd.at = { cx: v.cx, cy: v.cy, s: v.s, n: layers.length, r };
+    const w = V.w * (1 + 2 * ROAD_PAD), h = V.h * (1 + 2 * ROAD_PAD);
+    c.width = Math.round(w * r); c.height = Math.round(h * r);
     const q = c.getContext('2d'); q.setTransform(r, 0, 0, r, 0, 0); q.lineCap = 'round'; q.lineJoin = 'round';
-    const k = Math.max(0.25, Math.min(1.6, v.s * 3.2)), ox = V.x + V.w / 2 - v.cx * v.s - V.x, oy = V.y + V.h / 2 - v.cy * v.s - V.y;
-    const trace = (cls) => { q.beginPath(); for (const L of layers) for (const a of L[cls] || []) { q.moveTo(a[0] * v.s + ox, a[1] * v.s + oy); for (let i = 2; i < a.length; i += 2) q.lineTo(a[i] * v.s + ox, a[i + 1] * v.s + oy); } };
+    const k = Math.max(0.25, Math.min(1.6, v.s * 3.2)), ox = w / 2 - v.cx * v.s, oy = h / 2 - v.cy * v.s;
+    const x0 = (v.cx - w / 2 / v.s), x1 = (v.cx + w / 2 / v.s), y0 = (v.cy - h / 2 / v.s), y1 = (v.cy + h / 2 / v.s);
+    const trace = cls => { q.beginPath(); for (const L of layers) for (const a of L[cls] || []) {
+      let inView = false; for (let i = 0; i < a.length; i += 2) if (a[i] > x0 && a[i] < x1 && a[i + 1] > y0 && a[i + 1] < y1) { inView = true; break; }
+      if (!inView) continue;
+      q.moveTo(a[0] * v.s + ox, a[1] * v.s + oy); for (let i = 2; i < a.length; i += 2) q.lineTo(a[i] * v.s + ox, a[i + 1] * v.s + oy); } };
     for (const pass of [0, 1]) for (const cls of ROAD_ORDER) {
-      const [w, col, dash, casing] = ROAD_STYLE[cls], far = cls <= 3 ? Math.max(1.2, w * k) : Math.max(0.8, w * k);
+      const [wd, col, dash, casing] = ROAD_STYLE[cls], far = cls <= 3 ? Math.max(1.2, wd * k) : Math.max(0.8, wd * k);
       if (pass === 0 && !casing) continue;
       trace(cls);
       if (pass === 0) { q.setLineDash([]); q.strokeStyle = A.INK; q.lineWidth = far + Math.max(1.2, 2.4 * k); q.stroke(); }
@@ -1431,7 +1439,9 @@ function drawRoads(g) {
     }
     q.setLineDash([]);
   }
-  g.drawImage(c, V.x, V.y, V.w, V.h);
+  const A_ = rd.at, f = v.s / A_.s, w = V.w * (1 + 2 * ROAD_PAD) * f, h = V.h * (1 + 2 * ROAD_PAD) * f;
+  const [sx, sy] = toScreen(A_.cx, A_.cy);
+  g.drawImage(c, sx - w / 2, sy - h / 2, w, h);
 }
 async function loadMap() {
   if (wl.loading) return; wl.loading = true;
@@ -1447,11 +1457,11 @@ async function loadMap() {
       wl.data = d; wl.regionImg = regionRaster(d); loadRoads();
       if (!wl.view) mapFit();
     }
-    if (live.on) { wl.st = await api('api/map'); setRoutes(wl.st.routes); if (!wl.fitted) { mapFit(); wl.fitted = true; } }
+    if (live.on) { wl.st = await api('api/map'); setRoutes(wl.st.routes); if (!wl.fitted) { if (!centreOnScout()) mapFit(); wl.fitted = true; } }
   } catch (e) { wl.msg = 'Map: ' + e.message; }
   wl.loading = false;
 }
-function goMap() { wl.sel = null; wl.pick = null; wl.trip = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
+function goMap() { wl.sel = null; wl.pick = null; wl.trip = null; wl.follow = true; wl.fling = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
 // Each region's colour on a coarse grid, drawn under the land clip.
 function regionRaster(d) {
   const [lo0, la0, lo1, la1] = d.bbox, cw = 240, ch = 200, c = document.createElement('canvas');
@@ -1479,8 +1489,11 @@ function mapFit() {
   wl.view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s };
 }
 const MIN_S = 0.0025, MAX_S = 1.2; // whole of both counties .. a few streets
+const following = () => wl.follow && live.on && wl.st && wl.st.travel && wl.st.travel.on && wl.st.scout;
 function mapZoom(f, sx = MAP_VIEW.x + MAP_VIEW.w / 2, sy = MAP_VIEW.y + MAP_VIEW.h / 2) {
   const v = wl.view; if (!v) return;
+  wl.zs = null;
+  if (following()) { sx = MAP_VIEW.x + MAP_VIEW.w / 2; sy = MAP_VIEW.y + MAP_VIEW.h / 2; } // the scout stays in the middle
   const [mx, my] = toWorld(sx, sy), s = Math.max(MIN_S, Math.min(MAX_S, v.s * f));
   v.cx = mx - (sx - MAP_VIEW.x - MAP_VIEW.w / 2) / s; v.cy = my - (sy - MAP_VIEW.y - MAP_VIEW.h / 2) / s; v.s = s;
 }
@@ -1491,8 +1504,14 @@ const mapPtrs = new Map();
 canvas.addEventListener('pointerdown', e => { if (scene === 'map') { const p = toLogical(e); if (inside(MAP_VIEW, p.x, p.y)) mapPtrs.set(e.pointerId, p); } });
 canvas.addEventListener('pointermove', e => {
   if (scene !== 'map' || !mapPtrs.has(e.pointerId) || !wl.view) return;
+  wl.zs = null;
   const p = toLogical(e), prev = mapPtrs.get(e.pointerId);
-  if (mapPtrs.size === 1 && mouse.moved) { wl.view.cx -= (p.x - prev.x) / wl.view.s; wl.view.cy -= (p.y - prev.y) / wl.view.s; }
+  if (mapPtrs.size === 1 && mouse.moved) {
+    const dx = (p.x - prev.x) / wl.view.s, dy = (p.y - prev.y) / wl.view.s, now = performance.now() / 1000;
+    wl.view.cx -= dx; wl.view.cy -= dy; wl.follow = false; wl.fling = null;
+    const dt = Math.max(0.008, now - (wl.dragT || now)); wl.dragT = now;
+    wl.dragV = { x: (wl.dragV ? wl.dragV.x * 0.6 : 0) + 0.4 * (-dx / dt), y: (wl.dragV ? wl.dragV.y * 0.6 : 0) + 0.4 * (-dy / dt), t: now };
+  }
   else if (mapPtrs.size === 2) {
     const other = [...mapPtrs.entries()].find(([id]) => id !== e.pointerId)[1];
     const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(p.x - other.x, p.y - other.y);
@@ -1501,7 +1520,10 @@ canvas.addEventListener('pointermove', e => {
   }
   mapPtrs.set(e.pointerId, p);
 });
-const mapLift = e => mapPtrs.delete(e.pointerId);
+const mapLift = e => {
+  if (mapPtrs.has(e.pointerId) && mapPtrs.size === 1 && wl.dragV && performance.now() / 1000 - wl.dragV.t < 0.15) wl.fling = { x: wl.dragV.x, y: wl.dragV.y }; // let go mid-swipe: the map glides on
+  mapPtrs.delete(e.pointerId); wl.dragV = null; wl.dragT = 0;
+};
 addEventListener('pointerup', mapLift); addEventListener('pointercancel', mapLift);
 canvas.addEventListener('wheel', e => { if (scene !== 'map') return; e.preventDefault(); const p = toLogical(e); mapZoom(Math.exp(-e.deltaY * 0.0015), p.x, p.y); }, { passive: false });
 
@@ -1510,21 +1532,24 @@ const isNear = p => !!(wl.st && wl.st.near.includes(p.id));
 const fogM = () => (wl.st ? wl.st.fog_m : 350);
 const cleared = p => !!(wl.cleared && wl.cleared.has(p.id));
 // What shows above the fog: finds, near misses, hidden "?" places, landmarks (as rumours) and towns.
-const aboveFog = p => isFound(p) || isNear(p) || p.hidden || LANDMARK.has(p.kind) || p.kind === 'town';
+const aboveFog = p => isFound(p) || isNear(p) || cleared(p); // the fog hides everything else: only roads show through
+// Is this point in ground your runs or trips have cleared? (memoised until the routes change)
+function clearedAt(lat, lon) {
+  const k = lat + ',' + lon; if (!wl.clearMemo) wl.clearMemo = new Map();
+  if (wl.clearMemo.has(k)) return wl.clearMemo.get(k);
+  const [x, y] = proj(lat, lon), r2 = fogM() ** 2;
+  const yes = wl.routes.concat(wl.trips).some(r => r.pts.some(q => (q[0] - x) ** 2 + (q[1] - y) ** 2 < r2));
+  wl.clearMemo.set(k, yes); return yes;
+}
 function mapTap(x, y) {
   if (inside(MAP_BTN.back, x, y)) { scene = 'title'; return; }
-  if (inside(MAP_BTN.zin, x, y)) { mapZoom(1.6); return; }
-  if (inside(MAP_BTN.zout, x, y)) { mapZoom(1 / 1.6); return; }
-  if (inside(MAP_BTN.fit, x, y)) { mapFit(); return; }
+  if (inside(MAP_BTN.zin, x, y)) { wl.zs = Math.min(MAX_S, (wl.zs || wl.view.s) * 1.8); return; }
+  if (inside(MAP_BTN.zout, x, y)) { wl.zs = Math.max(MIN_S, (wl.zs || wl.view.s) / 1.8); return; }
+  if (inside(MAP_BTN.fit, x, y)) { wl.follow = false; wl.fling = null; mapFit(); return; }
   if (wl.trip) { if (inside(MAP_BTN.claim, x, y)) { goTrip(); return; } if (x > 930) return; }
   const canTravel = live.on && wl.st && wl.st.travel && wl.st.travel.on;
-  if (canTravel && (wl.sel || (wl.pick && ['cache', 'raid'].includes(wl.pick.t))) && inside(MAP_BTN.scout, x, y)) {
-    if (wl.sel) planTrip({ place: wl.sel, at: [wl.sel.x, wl.sel.y] });
-    else if (wl.pick.t === 'cache') { const c = wl.pick.c, [lat, lon] = c.found ? [c.lat, c.lon] : c.hint; planTrip({ at: proj(lat, lon), label: c.found ? `the cache near ${c.near}` : 'the cache circle' }); }
-    else { const sh = wl.st.raid.stronghold; if (sh) planTrip({ at: proj(sh.lat, sh.lon), label: sh.name.split(',')[0] }); }
-    sfx.click(); return;
-  }
-  if (inside(MAP_BTN.me, x, y) && wl.st && wl.st.scout) { const [px, py] = proj(...wl.st.scout); wl.view.cx = px; wl.view.cy = py; wl.view.s = Math.max(wl.view.s, 0.05); return; }
+  if (canTravel && wl.sel && inside(MAP_BTN.scout, x, y)) { planTrip({ place: wl.sel, at: [wl.sel.x, wl.sel.y] }); sfx.click(); return; }
+  if (inside(MAP_BTN.me, x, y) && wl.st && wl.st.scout) { wl.follow = true; wl.fling = null; if (wl.view.s < 0.03) wl.zs = 0.06; sfx.click(); return; }
   if (wl.sel && inside(MAP_BTN.claim, x, y)) { mapClaim(wl.sel); return; }
   if (wl.pick && inside(MAP_BTN.claim, x, y)) { pickAct(wl.pick); return; }
   const st = wl.st;
@@ -1563,11 +1588,8 @@ function overlayAt(x, y) {
   const st = wl.st; if (!st || !wl.view) return null;
   const near = (lat, lon, r = 20) => { const [px, py] = proj(lat, lon), [sx, sy] = toScreen(px, py); return Math.hypot(sx - x, sy - y) < r; };
   for (const e of st.encounters || []) if (near(e.lat, e.lon)) return { t: 'enc', e };
-  const sh = st.raid && st.raid.stronghold; if (sh && near(sh.lat, sh.lon, 22)) return { t: 'raid' };
-  for (const c of (st.week && st.week.caches) || []) {
-    const [lat, lon] = c.found ? [c.lat, c.lon] : c.hint, [px, py] = proj(lat, lon), [sx, sy] = toScreen(px, py);
-    if (Math.hypot(sx - x, sy - y) < Math.max(18, c.found ? 0 : c.r * wl.view.s)) return { t: 'cache', c };
-  }
+  const sh = st.raid && st.raid.stronghold; if (sh && (sh.done || clearedAt(sh.lat, sh.lon)) && near(sh.lat, sh.lon, 22)) return { t: 'raid' };
+  for (const c of (st.week && st.week.caches) || []) if (c.found && near(c.lat, c.lon, 18)) return { t: 'cache', c };
   if (wl.view.s < 0.03) for (let i = 0; i < wl.data.regions.length; i++) { const r = wl.data.regions[i]; const [sx, sy] = toScreen(r.x, r.y); if (Math.hypot(sx - x, sy - y - 34) < 16) return { t: 'boss', r: i }; }
   return null;
 }
@@ -1580,14 +1602,10 @@ function drawOverlays(g, t) {
   const st = wl.st, v = wl.view; if (!st) return;
   const at = (lat, lon) => { const [px, py] = proj(lat, lon); return toScreen(px, py); };
   for (const c of (st.week && st.week.caches) || []) {
-    if (c.found) { const [sx, sy] = at(c.lat, c.lon); chestIcon(g, sx, sy, true); continue; }
-    const [sx, sy] = at(c.hint[0], c.hint[1]), r = Math.max(10, c.r * v.s);
-    g.save(); g.setLineDash([7, 6]); g.lineDashOffset = -t * 12; g.strokeStyle = '#ffe14a'; g.lineWidth = 3; g.beginPath(); g.arc(sx, sy, r, 0, 7); g.stroke();
-    g.fillStyle = 'rgba(255,225,74,0.12)'; g.fill(); g.restore();
-    chestIcon(g, sx, sy, false);
+    if (c.found) { const [sx, sy] = at(c.lat, c.lon); chestIcon(g, sx, sy, true); } // unfound caches stay under the fog
   }
   const sh = st.raid && st.raid.stronghold;
-  if (sh) {
+  if (sh && (sh.done || clearedAt(sh.lat, sh.lon))) {
     const [sx, sy] = at(sh.lat, sh.lon);
     g.save(); g.shadowColor = '#e8322b'; g.shadowBlur = st.raid.won ? 0 : 12 + Math.sin(t * 3) * 6;
     A.inkFill(g, () => { g.beginPath(); g.moveTo(sx - 12, sy + 10); g.lineTo(sx - 12, sy - 8); g.lineTo(sx - 7, sy - 8); g.lineTo(sx - 7, sy - 13); g.lineTo(sx - 2, sy - 13); g.lineTo(sx - 2, sy - 8); g.lineTo(sx + 2, sy - 8); g.lineTo(sx + 2, sy - 13); g.lineTo(sx + 7, sy - 13); g.lineTo(sx + 7, sy - 8); g.lineTo(sx + 12, sy - 8); g.lineTo(sx + 12, sy + 10); g.closePath(); }, st.raid.won ? '#8a7a68' : '#a8201a', 2.5);
@@ -1636,8 +1654,8 @@ function drawWeek(X) {
   bar(X + 6, 322, 304, 16, b.progress / b.target, '#f2a020', b.done ? 'DONE' : `${b.progress} / ${b.target}${unit}`);
   const nf = wk.caches.filter(c => c.found).length;
   body('TREASURE CACHES', X + 6, 360, 14, A.INK); body(`${nf} / ${wk.caches.length}`, X + 312, 360, 14, '#c8943a', 'right');
-  body(wk.caches.length ? 'Gold circles, off the main roads: run through' : 'Caches appear once a run is read', X + 6, 378, 12, '#5a4a3a');
-  if (wk.caches.length) body(`within ${wk.cache_find_m} m of the hidden spot. Gone at week end.`, X + 6, 394, 12, '#5a4a3a');
+  body(wk.caches.length ? 'Buried off the main roads, under the fog:' : 'Caches appear once a run is read', X + 6, 378, 12, '#5a4a3a');
+  if (wk.caches.length) body(`pass within ${wk.cache_find_m} m to dig one up. Gone at week end.`, X + 6, 394, 12, '#5a4a3a');
   const n = (st.encounters || []).length;
   body('ENCOUNTERS', X + 6, 420, 14, A.INK); body(String(n), X + 312, 420, 14, '#e8322b', 'right');
   body(n ? 'Red marks on your routes: tap one to fight.' : 'Your next run brings one.', X + 6, 438, 12, '#5a4a3a');
@@ -1675,7 +1693,7 @@ function drawPick(X) {
   A.outlinedText(g, title.toUpperCase().slice(0, 26), X + 160, 118, 19, '#fff', 'center', FONT, A.INK, 4);
   lines.forEach((l, i) => body(l, X + 6, 154 + i * 24, 13, A.INK));
   if (act) button(MAP_BTN.claim, act, '#a8201a', actOn, actOn, 22);
-  if (st.travel && st.travel.on && (pk.t === 'cache' || (pk.t === 'raid' && st.raid.stronghold && !st.raid.stronghold.done))) button(MAP_BTN.scout, pk.t === 'raid' ? 'SCOUT THE STRONGHOLD' : 'SEND SCOUT HERE', TRIP_COL, true, false, 18);
+
   body('Tap the map to close', X + 6, 572, 12, '#5a4a3a');
 }
 function placeIcon(g, p, sx, sy, found, dim) {
@@ -1690,10 +1708,10 @@ function scoutAt() {
   const st = wl.st; if (!st || !st.scout) return null;
   const A_ = wl.anim;
   if (A_) {
-    const f = Math.min(1, (performance.now() / 1000 - A_.t0) / A_.dur);
+    const lin = Math.min(1, (performance.now() / 1000 - A_.t0) / A_.dur), f = lin < 1 ? lin * lin * (3 - 2 * lin) : 1; // ease in and out
     const i = f * (A_.cum[A_.cum.length - 1]); let k = 1; while (k < A_.cum.length - 1 && A_.cum[k] < i) k++;
     const a = A_.pts[k - 1], b = A_.pts[k], s = (i - A_.cum[k - 1]) / ((A_.cum[k] - A_.cum[k - 1]) || 1);
-    if (f >= 1) wl.anim = null;
+    if (lin >= 1) { const fin = A_.done; wl.anim = null; if (fin) fin(); }
     return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, f];
   }
   return [...proj(st.scout[0], st.scout[1]), 1];
@@ -1743,13 +1761,13 @@ async function planTrip(T) {
     const r = await api('api/travel/preview', body);
     if (wl.trip !== mine) return;
     mine.pre = { ...r, pts: decodePoly(r.poly) }; mine.body = body;
-    // bring the whole route into view
-    const xs = mine.pre.pts.map(q => q[0]), ys = mine.pre.pts.map(q => q[1]);
-    const [ax, ay] = toWorld(MAP_VIEW.x + 30, MAP_VIEW.y + 30), [bx, by] = toWorld(MAP_VIEW.x + MAP_VIEW.w - 30, MAP_VIEW.y + MAP_VIEW.h - 30);
-    if (Math.min(...xs) < ax || Math.max(...xs) > bx || Math.min(...ys) < ay || Math.max(...ys) > by) {
-      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-      wl.view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s: Math.max(MIN_S, Math.min(MAX_S, Math.min(MAP_VIEW.w / ((x1 - x0) * 1.25 + 400), MAP_VIEW.h / ((y1 - y0) * 1.25 + 400)))) };
-    }
+    // back to the scout, zoomed out just enough that the whole way fits around it
+    const [mx, my] = proj(...wl.st.scout);
+    let fx = 1, fy = 1;
+    for (const [x, y] of mine.pre.pts) { fx = Math.max(fx, Math.abs(x - mx)); fy = Math.max(fy, Math.abs(y - my)); }
+    const fit = Math.min((MAP_VIEW.w / 2 - 40) / fx, (MAP_VIEW.h / 2 - 40) / fy);
+    wl.follow = true; wl.fling = null;
+    if (fit < wl.view.s) wl.zs = Math.max(MIN_S, fit);
   } catch (e) { if (wl.trip === mine) mine.err = e.message; }
 }
 async function goTrip() {
@@ -1757,14 +1775,15 @@ async function goTrip() {
   wl.busy = true;
   try {
     const r = await api('api/travel', T.body);
-    wl.st = r.map; liveSet(r.state);
+    liveSet(r.state); wl.st.wallet = r.map.wallet;
     const pts = T.pre.pts, cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    wl.anim = { id: r.trip.id, pts, cum, t0: performance.now() / 1000, dur: Math.max(1.6, Math.min(5, r.trip.km * 0.35)) };
-    setRoutes(r.map.routes);
-    wl.trip = null;
-    wl.msg = r.trip.caps ? `Scout walked ${r.trip.km.toFixed(1)} km: +${r.trip.caps} caps` + (r.trip.places.length ? ` (${r.trip.places.slice(0, 3).join(', ')}${r.trip.places.length > 3 ? '...' : ''})` : '') : `Scout walked ${r.trip.km.toFixed(1)} km`;
-    sfx.power();
+    wl.anim = { id: r.trip.id, pts, cum, t0: performance.now() / 1000, dur: Math.max(2.2, Math.min(7, 1.6 + r.trip.km * 0.4)) };
+    wl.follow = true; wl.fling = null; wl.zs = Math.max(wl.view.s, Math.min(0.09, wl.view.s * 2.2));
+    wl.anim.done = () => { wl.st = r.map; setRoutes(r.map.routes); wl.msg = msg; if (r.trip.caps) sfx.power(); };
+    wl.trip = null; wl.msg = '';
+    const msg = r.trip.caps ? `Scout walked ${r.trip.km.toFixed(1)} km: +${r.trip.caps} caps` + (r.trip.places.length ? ` (${r.trip.places.slice(0, 3).join(', ')}${r.trip.places.length > 3 ? '...' : ''})` : '') : `Scout walked ${r.trip.km.toFixed(1)} km`;
+    sfx.click();
   } catch (e) { T.err = e.message; sfx.nope(); }
   wl.busy = false;
 }
@@ -1779,21 +1798,70 @@ function drawTrip(X) {
     if (P.paths_km > 0.05) body(`(${P.paths_km.toFixed(1)} km of it on tracks and paths)`, X + 6, 202, 12, '#5a4a3a');
     body(`Wallet ${P.wallet.km.toFixed(1)} km`, X + 6, 228, 14, A.INK);
     body(P.afford ? `${(P.wallet.km - P.km).toFixed(1)} km left after` : `Short by ${(P.km - P.wallet.km).toFixed(1)} km: run it for real`, X + 312, 228, 14, P.afford ? '#3aa040' : '#a8201a', 'right');
-    body('ON THE WAY', X + 6, 262, 14, A.INK);
-    const loot = P.places.map(q => q.hidden ? '? a hidden place' : `${q.name} (${KIND_LABEL[q.kind] || q.kind})`);
-    if (P.caches) loot.push(`${P.caches} treasure cache${P.caches > 1 ? 's' : ''}`);
-    if (P.stronghold) loot.push('the raid stronghold: 50 caps');
-    if (!loot.length) body('Nothing new: the way is already found', X + 6, 286, 13, '#5a4a3a');
-    loot.slice(0, 9).forEach((l, i) => body(l.slice(0, 40), X + 6, 286 + i * 21, 13, '#2a5a6a'));
-    if (loot.length > 9) body(`and ${loot.length - 9} more`, X + 6, 286 + 9 * 21, 13, '#5a4a3a');
+    body('WHAT LIES ON THE WAY?', X + 6, 266, 14, A.INK);
+    ['Nobody knows: it is under the fog.', 'Places, caches and the stronghold', 'show themselves only when your', 'scout walks past them.'].forEach((l, i) => body(l, X + 6, 290 + i * 21, 13, '#2a5a6a'));
     button(MAP_BTN.claim, wl.busy ? 'WALKING...' : P.afford ? `GO: ${P.km.toFixed(1)} KM` : 'NOT ENOUGH KM', TRIP_COL, P.afford && !wl.busy, P.afford, 21);
   }
   body('Real runs fill the wallet. Back-road and', X + 6, 538, 11, '#5a4a3a');
   body('new-ground caps stay real-run only.', X + 6, 554, 11, '#5a4a3a');
   body('Tap the map to cancel', X + 6, 572, 12, '#5a4a3a');
 }
+// The fog: half resolution (it is soft anyway), a margin wider than the view, soft edges from three strokes
+// rather than a blur. Redrawn only when the view leaves the margin, zooms a lot, or what clears it changes.
+const FOG_PAD = 0.35, FOG_RES = 0.5;
+function drawFog(g) {
+  const v = wl.view, V = MAP_VIEW, st = wl.st, A_ = wl.anim;
+  const w = V.w * (1 + 2 * FOG_PAD), h = V.h * (1 + 2 * FOG_PAD);
+  if (!wl.fog) wl.fog = document.createElement('canvas');
+  const F = wl.fogAt, sig = `${wl.routes.length},${wl.trips.length},${st ? Object.keys(st.found).length : 0},${fogM()}`;
+  const stale = !F || F.sig !== sig || A_ || F.anim || Math.abs(Math.log(v.s / F.s)) > 0.15 ||
+    Math.abs(v.cx - F.cx) * v.s > V.w * FOG_PAD * 0.8 || Math.abs(v.cy - F.cy) * v.s > V.h * FOG_PAD * 0.8;
+  if (stale) {
+    wl.fogAt = { cx: v.cx, cy: v.cy, s: v.s, sig, anim: !!A_ };
+    const c = wl.fog; c.width = Math.round(w * FOG_RES); c.height = Math.round(h * FOG_RES);
+    const fg = c.getContext('2d'); fg.setTransform(FOG_RES, 0, 0, FOG_RES, 0, 0);
+    fg.globalCompositeOperation = 'source-over'; fg.fillStyle = 'rgba(30,22,17,0.86)'; fg.fillRect(0, 0, w, h);
+    fg.globalCompositeOperation = 'destination-out'; fg.lineCap = 'round'; fg.lineJoin = 'round';
+    const ox = w / 2 - v.cx * v.s, oy = h / 2 - v.cy * v.s, base = Math.max(6, fogM() * 2 * v.s);
+    const lines = wl.routes.concat(wl.trips.filter(r => !(A_ && r.id === A_.id))).map(r => r.pts);
+    if (A_) { const me = scoutAt(); if (me) { const n = A_.cum.findIndex(c2 => c2 >= me[2] * A_.cum[A_.cum.length - 1]); lines.push(A_.pts.slice(0, Math.max(1, n)).concat([[me[0], me[1]]])); } }
+    const discs = st ? Object.keys(st.found).map(id => wl.data.byId.get(+id)).filter(Boolean) : [];
+    for (const [f, a] of [[1.3, 0.3], [1.12, 0.55], [1, 1]]) {
+      fg.globalAlpha = a; fg.strokeStyle = '#000'; fg.fillStyle = '#000'; fg.lineWidth = base * f;
+      fg.beginPath(); for (const pts of lines) pts.forEach(([x, y], i) => { const sx = x * v.s + ox, sy = y * v.s + oy; i ? fg.lineTo(sx, sy) : fg.moveTo(sx, sy); }); fg.stroke();
+      fg.beginPath(); for (const p of discs) { const sx = p.x * v.s + ox, sy = p.y * v.s + oy; fg.moveTo(sx + 1, sy); fg.arc(sx, sy, Math.max(8, (st.radius_m[p.kind] || 200) * v.s) * f, 0, 7); } fg.fill();
+    }
+    fg.globalAlpha = 1;
+  }
+  const Fa = wl.fogAt, k = v.s / Fa.s, [sx, sy] = toScreen(Fa.cx, Fa.cy);
+  g.drawImage(wl.fog, sx - w * k / 2, sy - h * k / 2, w * k, h * k);
+}
+// The camera: glides to the scout and keeps it in the middle (while walking too), eases zoom, carries a fling.
+function mapCamera() {
+  const v = wl.view; if (!v) return;
+  const now = performance.now() / 1000, dt = Math.min(0.05, now - (wl.camT || now)); wl.camT = now;
+  if (wl.zs) { const k = 1 - Math.exp(-dt * 9); v.s *= Math.pow(wl.zs / v.s, k); if (Math.abs(Math.log(wl.zs / v.s)) < 0.002) { v.s = wl.zs; wl.zs = null; } }
+  if (mapPtrs.size) return;
+  if (following()) {
+    const me = scoutAt(); if (!me) return;
+    if (wl.anim && wl.anim.locked) { v.cx = me[0]; v.cy = me[1]; return; } // walking: dead centre
+    const k = 1 - Math.exp(-dt * 7);
+    v.cx += (me[0] - v.cx) * k; v.cy += (me[1] - v.cy) * k;
+    if (wl.anim && Math.hypot(me[0] - v.cx, me[1] - v.cy) * v.s < 2) wl.anim.locked = true;
+  } else if (wl.fling) {
+    v.cx += wl.fling.x * dt; v.cy += wl.fling.y * dt;
+    const f = Math.exp(-dt * 4); wl.fling.x *= f; wl.fling.y *= f;
+    if (Math.hypot(wl.fling.x, wl.fling.y) * v.s < 8) wl.fling = null;
+  }
+}
+// Open the map on the scout, close enough to see the lanes around it.
+function centreOnScout(s = 0.06) {
+  if (!wl.st || !wl.st.scout || !wl.st.travel || !wl.st.travel.on) return false;
+  const [x, y] = proj(...wl.st.scout); wl.view = { cx: x, cy: y, s }; wl.follow = true; return true;
+}
 function drawMap() {
   const g = ctx, d = wl.data, V = MAP_VIEW;
+  mapCamera();
   ctx.drawImage(A.paper(W, H), 0, 0, W, H);
   A.outlinedText(g, 'THE WASTELAND', 330, 50, 44, '#fff3dc', 'center', FONT, A.INK, 8);
   if (live.on) { capsBadge(); walletBadge(); }
@@ -1809,19 +1877,8 @@ function drawMap() {
   g.globalAlpha = 0.33; g.imageSmoothingEnabled = false; g.drawImage(R.c, rx0, ry0, rx1 - rx0, ry1 - ry0); g.imageSmoothingEnabled = true; g.globalAlpha = 1;
   g.restore();
   drawRoads(g);
-  // places under the fog
-  if (v.s > 0.006) for (const p of d.list) if (!aboveFog(p) && cleared(p)) { const [sx, sy] = toScreen(p.x, p.y); if (sx > V.x - 10 && sx < V.x + V.w + 10 && sy > V.y - 10 && sy < V.y + V.h + 10) placeIcon(g, p, sx, sy, false, false); }
-  // the fog, cleared along routes and around finds
-  if (!wl.fog || wl.fog.width !== V.w) { wl.fog = document.createElement('canvas'); wl.fog.width = V.w; wl.fog.height = V.h; }
-  const fg = wl.fog.getContext('2d');
-  fg.globalCompositeOperation = 'source-over'; fg.clearRect(0, 0, V.w, V.h);
-  fg.fillStyle = 'rgba(38,28,22,0.66)'; fg.fillRect(0, 0, V.w, V.h);
-  fg.globalCompositeOperation = 'destination-out'; fg.lineCap = 'round'; fg.lineJoin = 'round';
-  fg.shadowColor = '#000'; fg.shadowBlur = 18; fg.strokeStyle = '#000'; fg.fillStyle = '#000';
-  fg.lineWidth = Math.max(6, fogM() * 2 * v.s);
-  for (const r of wl.routes.concat(wl.trips)) { fg.beginPath(); r.pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? fg.lineTo(sx - V.x, sy - V.y) : fg.moveTo(sx - V.x, sy - V.y); }); fg.stroke(); }
-  if (wl.st) for (const id of Object.keys(wl.st.found)) { const p = d.byId.get(+id); if (!p) continue; const [sx, sy] = toScreen(p.x, p.y); fg.beginPath(); fg.arc(sx - V.x, sy - V.y, Math.max(8, (wl.st.radius_m[p.kind] || 200) * v.s), 0, 7); fg.fill(); }
-  g.drawImage(wl.fog, V.x, V.y);
+  drawFog(g);
+  g.save(); g.globalAlpha = 0.42; drawRoads(g); g.restore(); // roads, and only roads, show through the fog
   // your routes
   g.lineCap = 'round'; g.lineJoin = 'round';
   for (const r of wl.routes) { g.beginPath(); path(r.pts); g.strokeStyle = A.INK; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#f2a020'; g.lineWidth = 3; g.stroke(); }
@@ -1857,7 +1914,7 @@ function drawMap() {
   // labels last, most important first, without overlaps
   if (v.s < 0.03) for (const r of d.regions) { const [sx, sy] = toScreen(r.x, r.y); label(r.name.toUpperCase(), sx, sy, 18, '#fff3dc'); label(`TIER ${r.tier}`, sx, sy + 18, 13, r.colour); }
   for (const p of order) {
-    const found = isFound(p), named = found || isNear(p) || p.kind === 'town' || (cleared(p) && v.s > 0.03);
+    const found = isFound(p), named = found || isNear(p) || (cleared(p) && (p.kind === 'town' || v.s > 0.03));
     if (!named || (!found && p.kind !== 'town' && v.s < 0.012) || (p.kind === 'town' && v.s < 0.004)) continue;
     const [sx, sy] = toScreen(p.x, p.y);
     if (sx < V.x || sx > V.x + V.w || sy < V.y + 14 || sy > V.y + V.h) continue;
@@ -1870,7 +1927,7 @@ function drawMap() {
   A.inkFill(g, () => { g.beginPath(); g.rect(V.x + 14, V.y + V.h - 24, bw, 8); }, '#fff3dc', 2);
   A.outlinedText(g, `${km} KM`, V.x + 14 + bw / 2, V.y + V.h - 34, 12, '#fff3dc', 'center', FONT, A.INK, 3);
   button(MAP_BTN.zin, '+', '#6a5a4a', true, false, 26); button(MAP_BTN.zout, '-', '#6a5a4a', true, false, 26); button(MAP_BTN.fit, 'FIT', '#6a5a4a', true, false, 14);
-  if (wl.st && wl.st.travel && wl.st.travel.on) button(MAP_BTN.me, 'ME', TRIP_COL, true, false, 14);
+  if (wl.st && wl.st.travel && wl.st.travel.on) button(MAP_BTN.me, 'ME', following() ? TRIP_COL : '#3a8aa0', true, !following(), 14);
   drawMapSide();
 }
 function drawMapSide() {

@@ -1026,10 +1026,8 @@ class Ashfall:
         wallet = self.wallet()
         back = sum(m for c, m in P['t']['classes'].items() if c in ('track', 'bridleway', 'footway', 'path', 'steps'))
         return {'km': P['km'], 'poly': wasteland.encode_polyline(P['t']['pts']), 'to': list(P['t']['to']),
-                'wallet': wallet, 'afford': wallet['km'] >= P['km'], 'paths_km': round(back / 1000, 2),
-                'places': [{'id': pid, 'name': self.map['by_id'][pid]['name'], 'kind': self.map['by_id'][pid]['kind'],
-                            'hidden': bool(self.map['by_id'][pid].get('hidden'))} for pid in P['places']],
-                'caches': len(P['caches']), 'stronghold': P['storm']}
+                'wallet': wallet, 'afford': wallet['km'] >= P['km'], 'paths_km': round(back / 1000, 2)}
+        # what lies on the way stays under the fog: the preview never says
 
     def travel_preview(self, body):
         with self.lock:
