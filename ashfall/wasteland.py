@@ -455,152 +455,216 @@ def training_hit(e):
     return RAID_HIT if (e.get('caps') or 0) > 0 or e.get('points') else 0
 
 
-# ---- the km wallet: real roads you walk your scout along --------------------------------------------------
-# Every real kilometre you run goes in the wallet. Spend it to send your scout along real roads and paths
-# (OpenStreetMap, built by tools/build_roads.py) to anywhere on the map: places, caches and the stronghold
-# on the way are claimed as if you had run there. Back-road and new-ground caps stay real-run only.
-TRAVEL_SNAP_M = 1500        # a tap further than this from any road or path is refused
-TRAVEL_MAX_KM = 60          # one trip at most (the router gives up past this)
+# ---- the km wallet: an open world your scout walks across ---------------------------------------------------
+# Every real kilometre you run goes in the wallet. Spend it to walk your scout anywhere across Norfolk and
+# Suffolk, roads or no roads, by joystick or by tapping a spot. The land is real (Overture Maps land cover and
+# water, built by tools/build_terrain.py): the sea and the wide Broads block you, woods and marsh cost more km
+# per km. Places, caches and the stronghold you pass are claimed as if you had run there. Back-road and
+# new-ground caps stay real-run only.
+SEA, OPEN, RUINS, HEATH, WOOD, MARSH, FORD, WATER = range(8)
+TERRAIN_NAMES = ['sea', 'open ground', 'ruins', 'heath', 'woods', 'marsh', 'shallow water', 'deep water']
+EFFORT = [None, 1.0, 1.15, 1.2, 1.4, 1.7, 2.0, None]   # wallet km per km walked; None: no way through
+TRAVEL_SNAP_M = 600         # a tap in water walks to the nearest dry ground within this
+TRAVEL_MAX_KM = 60          # one tap trip at most
 TRAVEL_MIN_KM = 0.05
+WALK_START_M = 250          # a joystick walk must start this close to the scout
+WALK_STEP_M = 20            # walks are checked every 20 m
+WALK_MAX_KM = 25            # one joystick batch at most
 
 
-class RoadGraph:
-    """The routing graph from tools/build_roads.py: compact arrays, about 70 MB in memory."""
-
-    def __init__(self, path):
+class Terrain:
+    """The land as a grid of about 50 m cells, one terrain class each (tools/build_terrain.py)."""
+    def __init__(self, path, meta):
         import gzip
-        from array import array
-        import sys
+        with open(meta, encoding='utf-8') as f:
+            m = json.load(f)
+        self.w0, self.s0, self.e0, self.n0 = m['bbox']
+        self.dlon, self.dlat = m['dlon'], m['dlat']
         with gzip.open(path, 'rb') as f:
             head = json.loads(f.readline())
             raw = f.read()
-        n, e = head['nodes'], head['edges']
-        self.credit, self.classes = head['credit'], head['classes']
-        o = 0
+        self.w, self.h, self.COARSE = head['cols'], head['rows'], head['coarse']
+        self.g = raw[:self.w * self.h]
+        cw, ch = head['ccols'], head['crows']
+        self._coarse = (cw, ch, [b / 50 for b in raw[self.w * self.h:self.w * self.h + cw * ch]])
 
-        def take(code, count):
-            nonlocal o
-            a = array(code)
-            size = a.itemsize * count
-            a.frombytes(raw[o:o + size])
-            if sys.byteorder != 'little':
-                a.byteswap()
-            o += size
-            return a
-        self.nodes = take('i', 2 * n)
-        self.eu, self.ev = take('i', e), take('i', e)
-        self.elen = take('f', e)
-        self.ecls = take('b', e)
-        self.goff = take('i', e + 1)
-        self.start = take('i', n + 1)     # node x's edges are adj[start[x]:start[x + 1]]
-        self.adj = take('i', 2 * e)
-        nc = head['cells']
-        ci, cj, coff = take('i', nc), take('i', nc), take('i', nc + 1)
-        self.geo = raw[o:o + head['geo']]
-        self.n, self.e, self.GRID = n, e, head['grid']
-        self.grid = {(ci[k], cj[k]): range(coff[k], coff[k + 1]) for k in range(nc)}
+    def at(self, lat, lon):
+        x, y = int((lon - self.w0) / self.dlon), int((self.n0 - lat) / self.dlat)
+        if 0 <= x < self.w and 0 <= y < self.h:
+            return self.g[y * self.w + x]
+        return SEA
 
-    def ll(self, x):
-        return self.nodes[2 * x] * 1e-5, self.nodes[2 * x + 1] * 1e-5
+    def effort(self, lat, lon):
+        return EFFORT[self.at(lat, lon)]
 
-    def nearest(self, lat, lon, cap=TRAVEL_SNAP_M):
-        """(node, metres) of the closest graph node, or (None, inf) if none within cap."""
-        g = self.GRID
-        ci, cj = int(lat // g), int(lon // g)
-        best, bd = None, float('inf')
-        reach = int(cap / 700) + 1  # a cell is about 1.1 km by 0.68 km here
-        for ring in range(reach + 1):
-            for di in range(-ring, ring + 1):
-                for dj in range(-ring, ring + 1):
-                    if max(abs(di), abs(dj)) != ring:
-                        continue
-                    for x in self.grid.get((ci + di, cj + dj), ()):
-                        d = dist_m((lat, lon), self.ll(x))
-                        if d < bd:
-                            best, bd = x, d
-            if best is not None and bd < ring * 680:
-                break
-        return (best, bd) if bd <= cap else (None, float('inf'))
+    def snap(self, lat, lon, cap=TRAVEL_SNAP_M):
+        """The nearest walkable point to (lat, lon), within cap metres, or None."""
+        if self.effort(lat, lon):
+            return lat, lon
+        best, bd = None, cap + 1
+        steps = int(cap / 50) + 1
+        for i in range(-steps, steps + 1):
+            for j in range(-steps, steps + 1):
+                q = (lat + i * self.dlat, lon + j * self.dlon)
+                d = dist_m((lat, lon), q)
+                if d < bd and self.effort(*q):
+                    best, bd = q, d
+        return best
 
-    def route(self, a, b, max_m=TRAVEL_MAX_KM * 1000):
-        """Shortest walk from node a to node b by A*: (metres, [edge, ...] in order with directions) or None."""
-        import heapq
-        if a == b:
-            return 0.0, []
-        blat, blon = self.ll(b)
-        kx = 111320.0 * math.cos(math.radians(blat))
-        nodes = self.nodes
+    def walk(self, pts, budget_km=None):
+        """Check a walked path: (points walked, metres, wallet km). Stops where the way is blocked or the
+        budget runs out, so the result may be shorter than asked."""
+        out, metres, cost = [pts[0]], 0.0, 0.0
+        for a, b in zip(pts, pts[1:]):
+            d = dist_m(a, b)
+            n = max(1, int(d // WALK_STEP_M))
+            last = a
+            for k in range(1, n + 1):
+                q = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+                e = self.effort(*q)
+                step = dist_m(last, q)
+                if not e or (budget_km is not None and cost + step * e / 1000 > budget_km + 1e-9):
+                    if last != out[-1]:
+                        out.append(last)
+                    return out, metres, cost
+                metres += step
+                cost += step * e / 1000
+                last = q
+            out.append(last)
+        return out, metres, cost
 
-        def h(x):
-            return math.hypot((nodes[2 * x + 1] * 1e-5 - blon) * kx, (nodes[2 * x] * 1e-5 - blat) * 110570.0)
-        dist = {a: 0.0}
-        back = {}
-        heap = [(h(a), 0.0, a)]
-        done = set()
-        eu, ev, elen, adj, start = self.eu, self.ev, self.elen, self.adj, self.start
-        while heap:
-            f, d, x = heapq.heappop(heap)
-            if x in done:
-                continue
-            if x == b:
-                break
-            if f > max_m:
-                return None
-            done.add(x)
-            for i in range(start[x], start[x + 1]):
-                k = adj[i]
-                y = ev[k] if eu[k] == x else eu[k]
-                nd = d + elen[k]
-                if nd < dist.get(y, float('inf')):
-                    dist[y] = nd
-                    back[y] = (x, k)
-                    heapq.heappush(heap, (nd + h(y), nd, y))
-        if b not in back:
+    def _coarse_grid(self):
+        return self._coarse
+
+    # cells: (x, y) on the fine grid
+    def _cell(self, p):
+        return int((p[1] - self.w0) / self.dlon), int((self.n0 - p[0]) / self.dlat)
+
+    def _ll(self, c):
+        return self.n0 - (c[1] + 0.5) * self.dlat, self.w0 + (c[0] + 0.5) * self.dlon
+
+    def _eff(self, c):
+        x, y = c
+        return EFFORT[self.g[y * self.w + x]] if 0 <= x < self.w and 0 <= y < self.h else None
+
+    def _line(self, a, b):
+        """Wallet km of the straight walk a -> b (cells), or None if it crosses water."""
+        (ax, ay), (bx, by) = a, b
+        n = max(abs(bx - ax), abs(by - ay), 1)
+        kx = 111320.0 * math.cos(math.radians(52.45)) * self.dlon
+        step = math.hypot((bx - ax) * kx, (by - ay) * 110570.0 * self.dlat) / n
+        if not self._eff(a):
             return None
-        path, x = [], b
-        while x != a:
-            px, k = back[x]
-            path.append((k, eu[k] == px))  # True: walked u -> v
-            x = px
-        path.reverse()
-        return dist[b], path
+        tot = 0.0
+        for k in range(1, n + 1):
+            e = self._eff((round(ax + (bx - ax) * k / n), round(ay + (by - ay) * k / n)))
+            if not e:
+                return None
+            tot += e * step
+        return tot / 1000
 
-    def edge_pts(self, k, forward=True):
-        pts = decode_polyline(self.geo[self.goff[k]:self.goff[k + 1]].decode('ascii'))
-        return pts if forward else pts[::-1]
+    def _astar(self, s, g, ok, size, dx_m, dy_m, eff, limit):
+        """A* on a grid of cells; ok(c) says a cell may be used. Returns the cells from s to g, or None."""
+        import heapq
+        emin = min(e for e in EFFORT if e)
 
-    def path_pts(self, path):
-        out = []
-        for k, fwd in path:
-            pts = self.edge_pts(k, fwd)
-            out.extend(pts[1:] if out else pts)
-        return out
+        def h(c):
+            return math.hypot((c[0] - g[0]) * dx_m, (c[1] - g[1]) * dy_m) * emin
+        dist, back, heap, done = {s: 0.0}, {}, [(h(s), 0.0, s)], set()
+        while heap:
+            f, d, c = heapq.heappop(heap)
+            if c in done:
+                continue
+            if c == g:
+                break
+            if f > limit:
+                return None
+            done.add(c)
+            for ddx in (-1, 0, 1):
+                for ddy in (-1, 0, 1):
+                    if not ddx and not ddy:
+                        continue
+                    n = (c[0] + ddx, c[1] + ddy)
+                    if not (0 <= n[0] < size[0] and 0 <= n[1] < size[1]) or not ok(n):
+                        continue
+                    e = eff(n)
+                    if not e:
+                        continue
+                    nd = d + math.hypot(ddx * dx_m, ddy * dy_m) * e
+                    if nd < dist.get(n, float('inf')):
+                        dist[n] = nd
+                        back[n] = c
+                        heapq.heappush(heap, (nd + h(n), nd, n))
+        if g != s and g not in back:
+            return None
+        out, c = [g], g
+        while c != s:
+            c = back[c]
+            out.append(c)
+        return out[::-1]
 
     def trip(self, frm, to):
-        """Route between two (lat, lon) points along the roads. Returns a dict, or raises ValueError."""
-        a, da = self.nearest(*frm)
-        b, db = self.nearest(*to)
+        """Walk from frm to to across country by the easiest way: round deep water and the sea, and round woods
+        and marsh where that costs fewer wallet km. Returns a dict, or raises ValueError."""
+        a = self.snap(*frm)
+        b = self.snap(*to)
         if a is None:
-            raise ValueError('Your scout is too far from any road')
+            raise ValueError('Your scout is stranded in the water')
         if b is None:
-            raise ValueError('No road or path within %.1f km of there' % (TRAVEL_SNAP_M / 1000))
-        r = self.route(a, b)
-        if r is None:
-            raise ValueError('No way there along the roads within %d km' % TRAVEL_MAX_KM)
-        metres, path = r
-        pts = self.path_pts(path) or [self.ll(a)]
-        cls = {}
-        for k, _ in path:
-            c = self.classes[self.ecls[k]]
-            cls[c] = cls.get(c, 0.0) + self.elen[k]
-        return {'m': metres, 'pts': pts, 'to': self.ll(b), 'snap_m': db, 'classes': cls}
+            raise ValueError("That's open water: pick a spot on dry land")
+        A, B = self._cell(a), self._cell(b)
+        kx = 111320.0 * math.cos(math.radians(52.45))
+        fx, fy = self.dlon * kx, self.dlat * 110570.0
+        limit = TRAVEL_MAX_KM * 1000 * max(e for e in EFFORT if e)
+        # 1. coarse blocks (about 200 m) find the corridor
+        C = self.COARSE
+        cw, ch, cost = self._coarse
+        cs, cg = (A[0] // C, A[1] // C), (B[0] // C, B[1] // C)
+        cpath = self._astar(cs, cg, lambda c: True, (cw, ch), fx * C, fy * C,
+                            lambda c: cost[c[1] * cw + c[0]] or (1.0 if c in (cs, cg) else 0), limit)
+        if cpath is None:
+            raise ValueError('No way there on foot within %d km: the water is in the way' % TRAVEL_MAX_KM)
+        corridor = set()
+        for (x, y) in cpath:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    corridor.add((x + dx, y + dy))
+        # 2. the fine grid inside that corridor finds the actual way
+        fpath = self._astar(A, B, lambda c: (c[0] // C, c[1] // C) in corridor, (self.w, self.h), fx, fy,
+                            self._eff, limit)
+        if fpath is None:  # the corridor was too tight: search the fine grid near the line instead
+            fpath = self._astar(A, B, lambda c: True, (self.w, self.h), fx, fy, self._eff, limit)
+        if fpath is None:
+            raise ValueError('No way there on foot: the water is in the way')
+        # 3. straighten: take the furthest jump in plain sight that costs no more than the steps it skips
+        step = [0.0]
+        for p, q in zip(fpath, fpath[1:]):
+            step.append(step[-1] + math.hypot((q[0] - p[0]) * fx, (q[1] - p[1]) * fy) * self._eff(q) / 1000)
+        keep, i = [fpath[0]], 0
+        while i < len(fpath) - 1:
+            best = i + 1
+            for j in range(i + 2, len(fpath)):
+                c = self._line(fpath[i], fpath[j])
+                if c is None or c > (step[j] - step[i]) * 1.02 + 0.01:
+                    break
+                best = j
+            keep.append(fpath[best])
+            i = best
+        pts = [a] + [self._ll(c) for c in keep[1:-1]] + [b]
+        walked, metres, cost_km = self.walk(pts)
+        if dist_m(walked[-1], b) > 60:
+            raise ValueError('No way there on foot: the water is in the way')
+        if metres > TRAVEL_MAX_KM * 1000:
+            raise ValueError('That is more than %d km in one go' % TRAVEL_MAX_KM)
+        return {'m': metres, 'cost': cost_km, 'pts': walked, 'to': walked[-1]}
 
 
-_GRAPH = {}
+_TERRAIN = {}
 
 
-def road_graph(path):
-    """The routing graph, loaded on first use (None if this build has none)."""
-    if path not in _GRAPH:
-        _GRAPH[path] = RoadGraph(path) if os.path.isfile(path) else None
-    return _GRAPH[path]
+def terrain(www):
+    """The land grid, loaded on first use (None if this build has none)."""
+    if www not in _TERRAIN:
+        path, meta = os.path.join(www, 'terrain.bin.gz'), os.path.join(www, 'terrain.json')
+        _TERRAIN[www] = Terrain(path, meta) if os.path.isfile(path) and os.path.isfile(meta) else None
+    return _TERRAIN[www]

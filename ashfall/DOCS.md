@@ -65,31 +65,47 @@ The **MAP** button opens Norfolk and Suffolk under fog. Your runs clear it.
 - **Regions**: ten regions with fixed difficulty tiers 1 to 4.
 - Scout's Eye clears fog 10% wider; Pathfinder adds 25 caps to every landmark find.
 
-### The km wallet and your scout
+### The km wallet and the open world
 
 Every kilometre of a run the App reads goes into your **km wallet** (the blue badge on the map). Spend it to
-send your **scout** (the hooded pin) anywhere on the map, along real roads and paths:
+walk your **scout** (the hooded pin) anywhere across Norfolk and Suffolk: roads or no roads, over fields, through
+woods, across heath and marsh.
 
-- **Tap open ground**, or pick a place you can see and press **SEND SCOUT HERE**. The App routes your scout
-  from where it stands along OpenStreetMap roads, lanes, tracks and footpaths (no motorways, driveways or car
-  parks) and shows the way and its length. What lies on it stays secret. **GO** spends that many km.
-- **The camera stays on your scout**: the map opens centred on it, zooms around it, and follows it dead centre
-  while it walks. Drag to look around (a swipe glides on); planning a trip glides back to the scout and zooms
-  out until the whole way fits. **ME** (it glows when you have wandered off) comes back to the scout.
-- **Same rewards as running there**: places within their ring on the way are found and paid through the
-  ledger, caches within 150 m are dug up, and the stronghold within 1 km is stormed. A trip clears fog too.
+- **Walk it yourself**: the stick at the bottom left of the map (WASD or the arrow keys on a computer). The
+  scout walks where you push it, the fog lifts behind it at once, and the ground under its feet shows above the
+  stick. Every few seconds, and when you let go, the App checks the path and pays what it passed. One stretch
+  of walking makes one trail.
+- **Or tap open ground** (or pick a place you can see and press **SEND SCOUT HERE**). The App works out the
+  easiest way there across country, round the sea and the wide Broads, and shows it with what it costs.
+  **GO** spends that and the scout walks it. A tap in open water walks to the nearest dry land within 600 m.
+- **The land is real**: the sea and deep water (lakes and Broads wider than about 150 m) block the way.
+  Everything else costs wallet km for each km walked:
+
+  | Ground | Cost per km |
+  |---|---|
+  | Open ground (fields, grass) | 1.0 |
+  | Ruins (towns and villages) | 1.15 |
+  | Heath and scrub | 1.2 |
+  | Woods | 1.4 |
+  | Marsh and fen | 1.7 |
+  | Shallows (rivers, ponds, narrow water) | 2.0 |
+
+  The scout also walks slower in rough ground. The old roads are still drawn, faintly, as ruins to steer by.
+- **The camera stays on your scout**: centred on it, zooming around it, dead centre while it walks. Drag to look
+  around (a swipe glides on); **ME** (it glows when you have wandered off) comes back to the scout.
+- **Same rewards as running there**: places within their ring are found and paid through the ledger, caches
+  within 150 m are dug up, and the stronghold within 1 km is stormed. Walking clears fog too.
 - **Real runs only**: back-road and new-ground caps, landmark salvage and encounters still come only from runs
-  you did for real. A trip doesn't count as new ground, so running it later still pays.
-- Your scout starts at the middle of your runs and stays where its last trip ended. Runs you had before the
-  wallet existed count. One trip is at most 60 km; a tap more than 1.5 km from any road or path is refused.
-- **The fog stays fog**: under it you see roads and nothing else. No places, hidden "?" marks, cache circles or
-  stronghold show until a run or a trip clears that ground. The fog lifts behind your scout as it walks, and
-  what it found shows when it arrives.
-- The map draws the real roads: main roads at county zoom, minor roads and lanes closer in, and tracks and
-  footpaths (dashed) at street level. **ME** jumps to your scout.
+  you did for real. A walk doesn't count as new ground, so running it later still pays.
+- Your scout starts at the middle of your runs and stays where it last stopped. Runs you had before the wallet
+  existed count. One tap walk is at most 60 km; one joystick batch at most 25 km.
+- **The fog stays fog**: under it you see the old roads and nothing else. No places, hidden "?" marks, cache
+  circles or stronghold show until a run or a walk clears that ground.
 
-Road data: OpenStreetMap contributors (ODbL), via Overture Maps. `tools/fetch_roads.py` downloads it and
-`tools/build_roads.py` builds `ashfall/data/roads.bin.gz` (the routing graph) and `www/roads/` (drawing tiles).
+Map data, all via Overture Maps: land cover from ESA WorldCover, water and roads from OpenStreetMap
+contributors (ODbL). `tools/fetch_overture.py` downloads a layer; `tools/build_terrain.py` builds
+`www/terrain.png` (the land the screen draws), `www/terrain.bin.gz` (the same grid for the App) and
+`www/terrain.json`; `tools/build_roads.py` builds the road drawing tiles in `www/roads/`.
 
 ### Off the main roads
 

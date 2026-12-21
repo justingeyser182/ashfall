@@ -1,0 +1,1 @@
+{"v": 1, "bbox": [0.05, 51.85, 1.85, 53.05], "dlon": 0.00075, "dlat": 0.00045, "cols": 2400, "rows": 2667, "classes": ["sea", "open ground", "ruins", "heath", "woods", "marsh", "shallow water", "deep water"], "scale": 32, "credit": "Land cover: ESA WorldCover via Overture Maps. Water: OpenStreetMap contributors (ODbL), via Overture Maps"}

@@ -764,9 +764,12 @@ if __name__ == '__main__':
     unittest.main()
 
 
-@unittest.skipUnless(os.path.isfile(server.ROADS), 'no road graph in this checkout')
+LAND = wasteland.terrain(os.path.join(os.path.dirname(__file__), '..', 'ashfall', 'www'))
+
+
+@unittest.skipUnless(LAND, 'no land grid in this checkout')
 class TravelTests(unittest.TestCase):
-    """The km wallet: real run km in, scout trips along real roads out."""
+    """The km wallet: real run km in, scout walks across the open world out."""
     def app(self):
         a = make_app([], activity_entity='sensor.run')
         a.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
@@ -796,13 +799,14 @@ class TravelTests(unittest.TestCase):
         self.assertAlmostEqual(st['wallet']['km'], st['runs'][0]['km'], places=1)
         self.assertGreater(st['wallet']['km'], 3)
 
-    def test_a_trip_follows_roads_spends_km_moves_the_scout_and_claims_places(self):
+    def test_a_tap_walk_spends_km_moves_the_scout_and_claims_places(self):
         app = self.app()
         st = self.ran(app)
         st = self.ran(app, 'b', SWARDESTON[0] + 0.004)  # more km in the wallet
         p = self.target(st)
         pre = app.travel_preview({'place': p['id']})
-        self.assertGreater(pre['km'], wasteland.dist_m(tuple(st['scout']), (p['lat'], p['lon'])) / 1000 * 0.9)
+        self.assertGreater(pre['dist_km'], wasteland.dist_m(tuple(st['scout']), (p['lat'], p['lon'])) / 1000 * 0.85)
+        self.assertGreaterEqual(pre['km'], pre['dist_km'] * 0.99)  # woods and marsh cost more than they measure
         self.assertNotIn('places', pre)  # the fog keeps what is on the way secret
         self.assertNotIn('caches', pre)
         self.assertEqual(app.map_state(sync=False)['wallet'], st['wallet'])  # a preview costs nothing
@@ -812,7 +816,7 @@ class TravelTests(unittest.TestCase):
         r = app.travel({'place': p['id']})
         m = r['map']
         self.assertAlmostEqual(m['wallet']['km'], st['wallet']['km'] - pre['km'], places=1)
-        self.assertLess(wasteland.dist_m(tuple(m['scout']), (p['lat'], p['lon'])), wasteland.TRAVEL_SNAP_M)
+        self.assertLess(wasteland.dist_m(tuple(m['scout']), (p['lat'], p['lon'])), wasteland.TRAVEL_SNAP_M + 60)
         self.assertEqual(m['found'][p['id']]['how'], 'travel')
         self.assertEqual(len(m['trips']), 1)
         item = [json.loads(x[3]) for x in app.ha.added if json.loads(x[3])['src'].startswith('trip:')]
@@ -830,9 +834,44 @@ class TravelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, msg):
                 app.travel_preview(body)
 
-    def test_router_finds_a_real_road_route(self):
-        g = wasteland.road_graph(server.ROADS)
+    def test_joystick_walk_pays_finds_and_joins_one_trail(self):
+        app = self.app()
+        st = self.ran(app)
+        st = self.ran(app, 'b', SWARDESTON[0] + 0.004)
+        p = self.target(st, 1500, 6000)
+        here = tuple(st['scout'])
+        path = [here] + [(here[0] + (p['lat'] - here[0]) * k / 20, here[1] + (p['lon'] - here[1]) * k / 20) for k in range(1, 21)]
+        half = path[:11]
+        r1 = app.walk({'pts': half})
+        if r1['trip'] is None or wasteland.dist_m(tuple(r1['map']['scout']), half[-1]) > 60:
+            self.skipTest('water on the straight line in this test data')
+        r2 = app.walk({'pts': [tuple(r1['map']['scout'])] + path[11:]})
+        m = r2['map']
+        self.assertEqual(len(m['trips']), 1)  # one joystick session, one trail
+        self.assertAlmostEqual(m['wallet']['spent'], r1['trip']['km'] + r2['trip']['km'], places=1)
+        if wasteland.dist_m(tuple(m['scout']), (p['lat'], p['lon'])) < 200:
+            self.assertEqual(m['found'][p['id']]['how'], 'travel')
+
+    def test_a_walk_must_start_at_the_scout_and_stops_at_water_and_an_empty_wallet(self):
+        app = self.app()
+        st = self.ran(app)
+        here = tuple(st['scout'])
+        with self.assertRaisesRegex(ValueError, 'does not start'):
+            app.walk({'pts': [(here[0] + 0.05, here[1]), (here[0] + 0.06, here[1])]})
+        g = LAND
+        walked, metres, cost = g.walk([(52.6, 1.70), (52.6, 1.80)])  # out to sea from Yarmouth: stops at the beach
+        self.assertLess(walked[-1][1], 1.76)
+        self.assertGreater(metres, 100)
+        walked, metres, cost = g.walk([(52.55, 1.0), (52.55, 1.2)], budget_km=1.0)  # the budget stops a walk
+        self.assertLessEqual(cost, 1.0 + 1e-6)
+        self.assertLess(metres, 1000.1)
+
+    def test_tap_walks_go_round_deep_water(self):
+        g = LAND
+        self.assertEqual(g.at(52.9, 1.9), wasteland.SEA)
         t = g.trip((52.6309, 1.2974), (52.5765, 1.3436))  # Norwich to Poringland
-        self.assertTrue(6000 < t['m'] < 12000)
-        self.assertGreater(len(t['pts']), 20)
-        self.assertNotIn('motorway', t['classes'])
+        self.assertTrue(5000 < t['m'] < 9000)
+        for a, b in zip(t['pts'], t['pts'][1:]):
+            self.assertIsNotNone(g._line(g._cell(a), g._cell(b)))
+        with self.assertRaisesRegex(ValueError, 'open water'):
+            g.trip((52.6309, 1.2974), (52.9, 1.95))

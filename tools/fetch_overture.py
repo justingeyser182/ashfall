@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Download every road and path inside the map's box from Overture Maps (OpenStreetMap data, ODbL).
+"""Download one Overture Maps layer inside the map's box (OpenStreetMap and other open data).
 
-Overture keeps its transport layer as GeoParquet on a public S3 bucket. This reads only the row groups
-whose box touches ours, with HTTP range requests, and writes them to one Parquet file for build_roads.py.
+Overture keeps its layers as GeoParquet on a public S3 bucket. This reads only the row groups whose box
+touches ours, with HTTP range requests, and writes them to one Parquet file.
 
     pip install pyarrow
-    python3 tools/fetch_roads.py /tmp/roads.parquet [release]
+    python3 tools/fetch_overture.py transportation/segment /tmp/roads.parquet    # for build_roads.py
+    python3 tools/fetch_overture.py base/land_cover /tmp/land_cover.parquet       # for build_terrain.py
+    python3 tools/fetch_overture.py base/water /tmp/water.parquet                 # for build_terrain.py
 
-Needs about 300 MB of downloads. The output is not committed: build_roads.py turns it into the files that are.
+Add a release (e.g. 2026-12-16.0) as a third argument to pin one. The outputs are not committed: the build
+tools turn them into the files that are.
 """
 import io
 import os
@@ -23,7 +26,8 @@ import pyarrow.parquet as pq
 
 BASE = 'https://overturemaps-us-west-2.s3.amazonaws.com/'
 W, S, E, N = 0.05, 51.85, 1.85, 53.05  # same box as map.json
-COLS = ['id', 'class', 'subclass', 'names', 'connectors', 'geometry', 'bbox', 'subtype']
+WANT = ['id', 'class', 'subclass', 'names', 'connectors', 'geometry', 'bbox', 'subtype', 'cartography', 'is_salt',
+        'is_intermittent']
 CTX = ssl.create_default_context(cafile=os.environ.get('SSL_CERT_FILE') or None)
 
 
@@ -70,8 +74,9 @@ def latest_release():
     return sorted(re.findall(r'<Prefix>release/([^<]+)/', x))[-1]
 
 
-def files(release):
-    pfx = f'release/{release}/theme=transportation/type=segment/'
+def files(release, layer):
+    theme, typ = layer.split('/')
+    pfx = f'release/{release}/theme={theme}/type={typ}/'
     x = get(BASE + '?list-type=2&prefix=' + pfx).decode()
     return list(zip(re.findall('<Key>([^<]*)', x), map(int, re.findall('<Size>([^<]*)', x))))
 
@@ -95,23 +100,26 @@ def row_groups(item):
 
 
 def grab(job):
-    key, size, r = job
-    t = open_pq(key, size).read_row_group(r, columns=COLS)
+    key, size, r, road = job
+    f = open_pq(key, size)
+    t = f.read_row_group(r, columns=[c for c in WANT if c in f.schema_arrow.names])
     b = t['bbox']
     f = lambda k: pc.struct_field(b, k)
     keep = pc.and_(pc.and_(pc.less_equal(f('xmin'), E), pc.greater_equal(f('xmax'), W)),
                    pc.and_(pc.less_equal(f('ymin'), N), pc.greater_equal(f('ymax'), S)))
     t = t.filter(keep)
-    return t.filter(pc.equal(t['subtype'], 'road'))
+    return t.filter(pc.equal(t['subtype'], 'road')) if road else t
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else 'roads.parquet'
-    release = sys.argv[2] if len(sys.argv) > 2 else latest_release()
-    print('Overture release', release)
+    layer = sys.argv[1] if len(sys.argv) > 1 else 'transportation/segment'
+    out = sys.argv[2] if len(sys.argv) > 2 else layer.split('/')[1] + '.parquet'
+    release = sys.argv[3] if len(sys.argv) > 3 else latest_release()
+    print('Overture release', release, layer)
     with ThreadPoolExecutor(16) as ex:
-        found = [r for r in ex.map(row_groups, files(release)) if r[2]]
-    jobs = [(k, s, r) for k, s, rs in found for r in rs]
+        found = [r for r in ex.map(row_groups, files(release, layer)) if r[2]]
+    road = layer == 'transportation/segment'
+    jobs = [(k, s, r, road) for k, s, rs in found for r in rs]
     print(len(jobs), 'row groups touch the box')
     with ThreadPoolExecutor(8) as ex:
         t = pa.concat_tables(list(ex.map(grab, jobs)))

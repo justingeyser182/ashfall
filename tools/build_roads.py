@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Turn the roads from fetch_roads.py into the real-roads map the game uses.
+"""Turn the roads from fetch_overture.py (transportation/segment) into the real-roads map the game uses.
 
     python3 tools/build_roads.py /tmp/roads.parquet
 
 Writes:
-  ashfall/data/roads.bin.gz    the routing graph the App walks your scout along (every road and path
-                               a runner can use: no motorways, driveways or car-park aisles)
   ashfall/www/roads/z0.json    main roads for the county view
   ashfall/www/roads/z1_*.json  minor roads and lanes, in 0.3 x 0.2 degree tiles
   ashfall/www/roads/z2_*.json  tracks, paths, footways and the rest, in 0.15 x 0.1 degree tiles
@@ -303,7 +301,7 @@ def main():
         length = sum(seg_len(a, b) for a, b in zip(pts, pts[1:]))
         out_edges.append([remap[u], remap[v], round(length, 1), c, encode(simplify(pts, TOL['graph']))])
     print(len(used), 'nodes,', len(out_edges), 'edges in the routing graph')
-    write_graph(os.path.join(ROOT, 'ashfall', 'data', 'roads.bin.gz'), out_nodes, out_edges)
+    # (0.7.0 also wrote a routing graph here, write_graph; the open world of 0.8.0 walks across country instead)
 
     wdir = os.path.join(ROOT, 'ashfall', 'www', 'roads')
     os.makedirs(wdir, exist_ok=True)
@@ -328,8 +326,7 @@ def main():
         for (i, j), lines in draw[z].items():
             write(f'z{z}_{i}_{j}.json', pack(lines))
     tot = sum(os.path.getsize(os.path.join(wdir, f)) for f in os.listdir(wdir))
-    print(len(os.listdir(wdir)), 'tile files,', round(tot / 1e6, 1), 'MB;',
-          'graph', round(os.path.getsize(os.path.join(ROOT, 'ashfall', 'data', 'roads.bin.gz')) / 1e6, 1), 'MB')
+    print(len(os.listdir(wdir)), 'tile files,', round(tot / 1e6, 1), 'MB;')
 
 
 if __name__ == '__main__':
