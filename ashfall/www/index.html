@@ -11,11 +11,25 @@
 <style>
   html, body { margin: 0; height: 100%; background: #1a120c; overflow: hidden; user-select: none; }
   body { font-variant-numeric: tabular-nums; }
-  canvas { display: block; margin: 0 auto; touch-action: none; }
+  canvas { display: block; margin: 0 auto; touch-action: none; -webkit-touch-callout: none; }
+  /* Long-press card view: drawn at the screen's own resolution, so it stays readable on a phone. */
+  #zoom { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; gap: 16px;
+    padding: 12px; box-sizing: border-box; background: rgba(15, 8, 4, 0.82); z-index: 5; flex-direction: row;
+    touch-action: none; -webkit-touch-callout: none; }
+  #zoom.open { display: flex; }
+  #zoom canvas { margin: 0; flex: none; }
+  #zoom .notes { background: #efe3c6; border: 3px solid #1a120c; border-radius: 10px; padding: 10px 14px;
+    font: bold 16px/1.4 "Trebuchet MS", Arial, sans-serif; color: #1a120c; max-width: 360px; max-height: 80vh; overflow: auto; }
+  #zoom .notes p { margin: 0 0 8px; }
+  #zoom .notes p:last-child { margin: 0; }
+  #zoom .side { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 360px; }
+  #zoom .close { color: #fff3dc; font: bold 14px "Trebuchet MS", Arial, sans-serif; text-shadow: 0 1px 2px #000; }
+  @media (orientation: portrait) { #zoom { flex-direction: column; } #zoom .notes { max-height: 30vh; } }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="zoom"><canvas></canvas><div class="side"><div class="notes"></div><div class="close">Tap anywhere to close</div></div></div>
 <script src="config.js"></script>
 <script src="cards.js"></script>
 <script src="engine.js"></script>
@@ -84,17 +98,20 @@ const mouse = { x: 0, y: 0, down: false, dx: 0, dy: 0, held: 0, moved: false, zo
 function toLogical(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
 canvas.addEventListener('pointermove', e => {
   const p = toLogical(e); mouse.x = p.x; mouse.y = p.y;
-  if (mouse.down && Math.hypot(p.x - mouse.dx, p.y - mouse.dy) > 12) mouse.moved = true;
+  // a drag starts once the pointer moves 10 screen pixels, so a fingertip's wobble still counts as a hold
+  if (mouse.down && Math.hypot(e.clientX - mouse.cx, e.clientY - mouse.cy) > 10) mouse.moved = true;
 });
 canvas.addEventListener('pointerdown', e => {
   startAudio(); if (e.button === 2) return;
-  const p = toLogical(e); Object.assign(mouse, { x: p.x, y: p.y, down: true, dx: p.x, dy: p.y, held: 0, moved: false, zoom: null });
+  const p = toLogical(e); Object.assign(mouse, { x: p.x, y: p.y, down: true, dx: p.x, dy: p.y, cx: e.clientX, cy: e.clientY, held: 0, moved: false, zoom: null });
   mouse.q.push({ t: 'down', x: p.x, y: p.y });
 });
 addEventListener('pointerup', e => {
+  if (typeof zoomEl !== 'undefined') delete zoomEl.dataset.fresh; // the lift that opened the card view is spent
   if (e.button === 2 || !mouse.down) return;
   mouse.down = false; mouse.q.push({ t: 'up', x: mouse.x, y: mouse.y, moved: mouse.moved, zoomed: !!mouse.zoom }); mouse.zoom = null;
 });
+addEventListener('pointercancel', () => { if (mouse.down) { mouse.down = false; mouse.q.push({ t: 'up', x: mouse.x, y: mouse.y, moved: true, zoomed: true }); mouse.zoom = null; } });
 canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = toLogical(e); mouse.q.push({ t: 'right', x: p.x, y: p.y }); });
 const inside = (r, x, y) => r && x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h;
 
@@ -419,7 +436,6 @@ function dropCard(i, x, y) {
 }
 function playInput(dt) {
   // mouse
-  if (mouse.down && !mouse.moved) { mouse.held += dt; if (mouse.held >= tune.hold_to_read && !mouse.zoom) mouse.zoom = hitAt(mouse.dx, mouse.dy) || { kind: 'none' }; }
   for (const m of mouse.q) {
     if (m.t === 'down') mouse.press = hitAt(m.x, m.y);
     else if (m.t === 'right') { const h = hitAt(m.x, m.y); if (h && h.kind === 'hand' && myTurn()) { tryStrip(h.i); } else cancelSel(); }
@@ -664,45 +680,81 @@ function drawHand() {
   }
   if (dragI >= 0 && me.hand[dragI]) A.drawCard(ctx, mouse.x - 60, mouse.y - 84, 120, D.byId[me.hand[dragI]], { cost: E.cost(S, YOU, me.hand[dragI]), glow: '#ffe14a' });
 }
-function drawZoom(h) {
-  if (!h || h.kind === 'none' || h.kind === 'btn') return;
-  const S = state.S, g = ctx;
-  g.fillStyle = 'rgba(15,8,4,0.55)'; g.fillRect(0, 0, W, H);
-  const x = 330, y = 110, w = 300;
+// ---- Long-press card view (an HTML overlay, sized to the real screen) ---------------------
+// What a hold on the play screen shows: a card with its rules notes, or a leader.
+function zoomFromHit(h) {
+  if (!h || h.kind === 'none' || h.kind === 'btn') return null;
+  const S = state.S;
   if (h.kind === 'leader') {
     const p = S.p[h.side], L = D.leaderById[p.leader];
-    A.inkFill(g, () => { g.beginPath(); g.roundRect(x, y, 640, 420, 16); }, A.FACTION[L.f].c, 4);
-    g.drawImage(A.figureCanvas(L.art, false), x + 10, y + 40, 300, 300);
-    A.outlinedText(g, L.name.toUpperCase(), x + 470, y + 50, 40, '#fff3dc', 'center', FONT, A.INK, 6);
-    const lines = [`${L.f === 'RR' ? 'Rust Raiders' : 'Vault Remnant'} · ${L.style}`, `HP ${p.hp}   Armour ${p.armor}`, p.weapon ? `Weapon: ${D.byId[p.weapon.id].name}, ${p.weapon.atk} attack, ${p.weapon.dur} uses` : 'No weapon: a leader attacks only with one.',
-      'Goal: ' + L.goalTxt(tune[L.goalKey]) + ` (${p.goal}/${tune[L.goalKey]})`, 'Power: ' + L.powerTxt, 'Melee weapons hit Survivors only, and the leader takes return fire.'];
-    A.inkFill(g, () => { g.beginPath(); g.roundRect(x + 320, y + 90, 300, 300, 8); }, '#efe3c6', 3);
-    let ty = y + 112; g.font = `bold 15px ${A.BODY}`;
-    for (const l of lines) for (const w2 of A.wrap(g, l, 276)) { body(w2, x + 334, ty, 15, A.INK); ty += 21; }
-    return;
+    return { leader: L, notes: [`${L.f === 'RR' ? 'Rust Raiders' : 'Vault Remnant'} · ${L.style}`, `HP ${p.hp}   Armour ${p.armor}`,
+      p.weapon ? `Weapon: ${D.byId[p.weapon.id].name}, ${p.weapon.atk} attack, ${p.weapon.dur} uses` : 'No weapon: a leader attacks only with one.',
+      'Goal: ' + L.goalTxt(tune[L.goalKey]) + ` (${p.goal}/${tune[L.goalKey]})`, 'Power: ' + L.powerTxt, 'Melee weapons hit Survivors only, and the leader takes return fire.'] };
   }
   let d, opt = {}, extra = [];
-  if (h.kind === 'hand') { const id = S.p[YOU].hand[h.i]; if (!id) return; d = D.byId[id]; opt.cost = E.cost(S, YOU, id); }
+  if (h.kind === 'hand') { const id = S.p[YOU].hand[h.i]; if (!id) return null; d = D.byId[id]; opt.cost = E.cost(S, YOU, id); }
   else if (h.kind === 'unit') {
-    const u = E.findUnit(S, h.side, h.uid); if (!u) return; d = D.byId[u.id];
+    const u = E.findUnit(S, h.side, h.uid); if (!u) return null; d = D.byId[u.id];
     opt.mutated = u.mutated; opt.stats = { atk: E.effAtk(S, h.side, u), hp: E.effHp(S, h.side, u) - u.dmg, hurt: u.dmg > 0 };
     if (u.mutPending) extra.push(`Mutating: it becomes ${d.mut.name} (${d.mut.atk}/${d.mut.hp}) at the start of its owner's turn, keeping its damage.`);
     if (u.sick && !u.rush) extra.push('Played this turn: attacks next turn.');
   }
-  if (!d) return;
-  A.drawCard(g, x, y, w, d, opt);
-  const kw = d.k === 'S' ? A.keywordsOf(d) : [];
-  const notes = kw.map(k => A.KW_TXT[k]).concat(extra);
+  return d ? cardZoom(d, opt, extra) : null;
+}
+function cardZoom(d, opt = {}, extra = []) {
+  const notes = (d.k === 'S' ? A.keywordsOf(d).map(k => A.KW_TXT[k]) : []).concat(extra);
   if (d.k === 'S') notes.push(`${d.type}: +1 damage when attacking ${E.BEATS[d.type]}.`);
   if (d.mut && !opt.mutated) notes.push(`Next form: ${d.mut.name}, ${d.mut.atk} attack, ${d.mut.hp} health.`);
   if (d.k === 'W') notes.push('Your leader attacks once a turn with it; each attack uses one.');
   if (d.k === 'A') notes.push('Armour soaks damage before HP.');
-  if (notes.length) {
-    A.inkFill(g, () => { g.beginPath(); g.roundRect(x + w + 24, y, 330, 40 + notes.length * 62, 10); }, '#efe3c6', 3);
-    let ty = y + 26; g.font = `bold 15px ${A.BODY}`;
-    for (const n of notes) { for (const l of A.wrap(g, n, 300)) { body(l, x + w + 40, ty, 15, A.INK); ty += 20; } ty += 10; }
-  }
+  if (d.rarity) notes.push(`Rarity: ${d.rarity[0].toUpperCase() + d.rarity.slice(1)}.`);
+  if (live.on && live.st.collection) notes.push(`You own ${live.st.collection[d.id] || 0}.`);
+  return { d, opt, notes };
 }
+// The hold target for the current scene, or null.
+function holdTarget(x, y) {
+  if (scene === 'play') return zoomFromHit(hitAt(x, y));
+  if (scene === 'deck') {
+    const i = deckPool().findIndex((c, j) => inside(POOL_R(j), x, y));
+    if (i >= 0) return cardZoom(deckPool()[i]);
+    const row = deckRows().find(r => inside(r.r, x, y));
+    return row ? cardZoom(D.byId[row.id]) : null;
+  }
+  if (scene === 'mulligan' && state.coinT > 1.5) {
+    const hand = state.S.p[YOU].hand, i = hand.findIndex((id, j) => inside(mullRect(j, hand.length), x, y));
+    return i >= 0 ? cardZoom(D.byId[hand[i]]) : null;
+  }
+  if (scene === 'shop' && live.opened) {
+    const i = live.opened.cards.findIndex((c, j) => live.opened.t > 0.35 * j && inside({ x: 40 + j * 166, y: 160, w: 150, h: 210 }, x, y));
+    return i >= 0 ? cardZoom(D.byId[live.opened.cards[i].id]) : null;
+  }
+  if (scene === 'title') { const i = D.leaders.findIndex((L, j) => inside(TITLE_CARD(j), x, y)); return i >= 0 ? { leader: D.leaders[i], notes: ['Goal: ' + D.leaders[i].goalTxt(tune[D.leaders[i].goalKey]), 'Power: ' + D.leaders[i].powerTxt] } : null; }
+  return null;
+}
+const zoomEl = document.getElementById('zoom'), zoomCanvas = zoomEl.querySelector('canvas'), zoomNotes = zoomEl.querySelector('.notes');
+const zoomOpen = () => zoomEl.classList.contains('open');
+function openZoom(z) {
+  const portrait = innerHeight > innerWidth, notesW = z.notes.length ? Math.min(360, innerWidth * 0.4) : 0;
+  // The largest card that leaves room for the notes: beside it in landscape, under it in portrait.
+  let w = portrait ? Math.min(innerWidth * 0.9, innerHeight * 0.62 / 1.4) : Math.min((innerWidth - notesW - 48) * 0.95, (innerHeight - 40) / 1.4);
+  if (z.leader) w = Math.min(w * 1.1, portrait ? innerWidth * 0.9 : innerHeight - 40);
+  const h = z.leader ? w : w * 1.4, r = devicePixelRatio || 1;
+  zoomCanvas.width = Math.round(w * r); zoomCanvas.height = Math.round(h * r);
+  zoomCanvas.style.width = Math.round(w) + 'px'; zoomCanvas.style.height = Math.round(h) + 'px';
+  const g = zoomCanvas.getContext('2d');
+  g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  if (z.leader) {
+    A.inkFill(g, () => { g.beginPath(); g.roundRect(3, 3, w - 6, h - 6, 16); }, A.FACTION[z.leader.f].c, 4);
+    g.drawImage(A.figureCanvas(z.leader.art, false), w * 0.08, h * 0.12, w * 0.84, w * 0.84);
+    A.outlinedText(g, z.leader.name.toUpperCase(), w / 2, h * 0.08, Math.max(18, w * 0.075), '#fff3dc', 'center', FONT, A.INK, 5);
+  } else A.drawCard(g, 0, 0, w, z.d, z.opt);
+  zoomNotes.style.display = z.notes.length ? '' : 'none';
+  zoomNotes.replaceChildren(...z.notes.map(n => Object.assign(document.createElement('p'), { textContent: n })));
+  zoomEl.classList.add('open'); sfx.click();
+}
+function closeZoom() { zoomEl.classList.remove('open'); }
+zoomEl.addEventListener('pointerup', () => { if (!zoomEl.dataset.fresh) closeZoom(); }); // the window handler clears 'fresh' after
+zoomEl.addEventListener('contextmenu', e => e.preventDefault());
 function drawFloats() {
   const g = ctx;
   for (const p of state.puffs) {
@@ -797,7 +849,6 @@ function drawPlay() {
   if (state.hint && myTurn()) A.outlinedText(g, state.hint, 645, 528, 18, '#ffe14a', 'center', FONT, A.INK, 4);
   if (S.turn === AI && S.phase === 'play') A.outlinedText(g, 'Rival is thinking... (F to speed up)', 645, 548, 15, '#fff3dc', 'center', FONT, A.INK, 3);
   g.restore();
-  if (mouse.zoom) drawZoom(mouse.zoom);
 }
 
 // ---- Title: pick a leader --------------------------------------------------------------------
@@ -965,7 +1016,6 @@ const scenes = {
         if (m.t === 'up' && inside(DECK_BTN.done, m.x, m.y)) deckDone();
       }
       mouse.q.length = 0;
-      if (mouse.down && !mouse.moved) { mouse.held += STEP; if (mouse.held >= tune.hold_to_read && !mouse.zoom) { const i = deckPool().findIndex((c, j) => inside(POOL_R(j), mouse.dx, mouse.dy)); mouse.zoom = i >= 0 ? { id: deckPool()[i].id } : { kind: 'none' }; } }
       if (pressed('Escape') || pressed('Enter')) deckDone();
     },
     draw() {
@@ -995,7 +1045,6 @@ const scenes = {
       button(DECK_BTN.done, 'DONE', full ? '#3aa040' : '#6a5a4a', full, full, 24);
       if (deckState.msg) A.outlinedText(ctx, deckState.msg, 470, 610, 18, '#ffe14a', 'center', FONT, A.INK, 4);
       A.outlinedText(ctx, 'Enter or Esc: save and back', 470, 650, 14, '#fff3dc', 'center', FONT, A.INK, 3);
-      if (mouse.zoom && mouse.zoom.id) { ctx.fillStyle = 'rgba(15,8,4,0.55)'; ctx.fillRect(0, 0, W, H); A.drawCard(ctx, 490, 100, 300, D.byId[mouse.zoom.id], {}); }
     },
   },
   shop: {
@@ -1114,6 +1163,16 @@ const RES_BTN = { again: { x: 420, y: 570, w: 200, h: 64 }, leader: { x: 640, y:
 // ---- Loop: fixed step, frame time clamped ---------------------------------------------
 function step() {
   if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  if (zoomOpen()) { if (pressed('Escape') || pressed('Enter') || pressed('Space')) closeZoom(); hit.clear(); mouse.q.length = 0; return; }
+  if (mouse.down && !mouse.moved && !mouse.zoom) {
+    mouse.held += STEP;
+    if (mouse.held >= tune.hold_to_read) {
+      const z = holdTarget(mouse.dx, mouse.dy);
+      mouse.zoom = z || { kind: 'none' };
+      if (z) { zoomEl.dataset.fresh = '1'; openZoom(z); } // the finger still down lifts on the overlay: keep it open
+    }
+  }
+  mouse.q = mouse.q.filter(m => !(m.t === 'up' && m.zoomed)); // a hold is never also a click
   scenes[scene].update(STEP); hit.clear();
 }
 let last, acc = 0, ALPHA = 1;
