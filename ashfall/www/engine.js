@@ -27,6 +27,15 @@ window.AshfallEngine = (() => {
   const leaderDef = p => D.leaderById[p.leader];
   // A map foe borrows one of the four leaders' powers (its `power`); the four leaders use their own.
   const pw = p => leaderDef(p).power || p.leader;
+  // A boss leader's own powers, once powered: [{ t: 'aura' | 'turnArmor' | 'turnWater' | 'turnHeal' | 'turnBuff' |
+  // 'turnPing' | 'turnSummon' | 'killWater' | 'hunt' | 'stripBuff', ... }] (cards.js, foes).
+  const NONE = [];
+  const pwrs = p => (p.powered && leaderDef(p).pwr) || NONE;
+  function aura(S, side, u, key) {
+    let n = 0;
+    for (const q of pwrs(S.p[side])) if (q.t === 'aura' && (!q.type || q.type === u.type) && (!q.rush || u.rush) && (!q.guard || u.guard)) n += q[key] || 0;
+    return n;
+  }
 
   // ---- set-up --------------------------------------------------------------------------------
   // mods: the player's perks from the skill tree and Stims, e.g.
@@ -81,12 +90,13 @@ window.AshfallEngine = (() => {
     if (L.powered && pw(L) === 'kett' && u.rush) a += S.R.kett_power_attack;
     if (L.powered && pw(L) === 'sato' && u.type === 'Machine') a += S.R.sato_power_stats;
     if (L.powered && pw(L) === 'hale' && u.guard) a += S.R.hale_power_guard_attack;
+    a += aura(S, side, u, 'a');
     return Math.max(0, a);
   }
   function effHp(S, side, u) {
     const L = S.p[side]; let h = u.hp + u.bH;
     if (L.powered && pw(L) === 'sato' && u.type === 'Machine') h += S.R.sato_power_stats;
-    return h;
+    return h + aura(S, side, u, 'h');
   }
   function cost(S, pi, id) {
     const d = def(id); let c = d.cost;
@@ -110,6 +120,20 @@ window.AshfallEngine = (() => {
       if (u.mutPending) mutate(S, pi, u);
       u.sick = false; u.attacked = false;
     }
+    for (const q of pwrs(p)) {
+      if (q.t === 'turnArmor') gainArmor(S, pi, q.n);
+      else if (q.t === 'turnWater') p.water += q.n;
+      else if (q.t === 'turnHeal') { const b = p.hp; p.hp = Math.min(p.maxHp, p.hp + q.n); emit(S, { e: 'heal', pi, n: p.hp - b }); }
+      else if (q.t === 'turnBuff') for (const u of p.board) if (!q.guard || u.guard) { u.bA += q.a || 0; u.bH += q.h || 0; emit(S, { e: 'buff', side: pi, uid: u.uid, a: q.a || 0, h: q.h || 0 }); }
+      else if (q.t === 'turnPing') {
+        const op = 1 - pi, list = S.p[op].board;
+        let t = null; for (const u of list) if (!t || effHp(S, op, u) - u.dmg < effHp(S, op, t) - t.dmg) t = u;
+        if (t) damageUnit(S, op, t, q.n);
+      } else if (q.t === 'turnSummon' && def(q.id) && p.board.length < R.board_max) {
+        const u = makeUnit(S, def(q.id)); u.sick = false; p.board.push(u); emit(S, { e: 'summon', side: pi, uid: u.uid });
+      }
+    }
+    cleanup(S);
     draw(S, pi);
     cleanup(S);
   }
@@ -167,7 +191,7 @@ window.AshfallEngine = (() => {
     if (p.goal >= need) { p.powered = true; emit(S, { e: 'power', pi: side }); }
   }
   // Drill Sergeant: leader goals need 1 less.
-  function goalNeed(S, side) { const p = S.p[side]; return Math.max(1, S.R[leaderDef(p).goalKey] - (p.mods.drill ? S.R.perk_drill_less : 0)); }
+  function goalNeed(S, side) { const p = S.p[side], L = leaderDef(p); return Math.max(1, (L.goalN || S.R[L.goalKey]) - (p.mods.drill ? S.R.perk_drill_less : 0)); }
   function cleanup(S) {
     for (let side = 0; side < 2; side++) {
       const p = S.p[side];
@@ -176,6 +200,8 @@ window.AshfallEngine = (() => {
           p.board.splice(p.board.indexOf(u), 1);
           S.p[1 - side].stats.kills++;
           emit(S, { e: 'death', side, uid: u.uid, id: u.id });
+          addGoal(S, 1 - side, 'kills', 1);
+          for (const q of pwrs(S.p[1 - side])) if (q.t === 'killWater') S.p[1 - side].nextBonus += q.n;
         }
       }
     }
@@ -279,6 +305,7 @@ window.AshfallEngine = (() => {
       const op = 1 - pi;
       dealTo(S, pi, pick(S, [...refsOf(op, S.p[op].board), { side: op, uid: LEADER }]), S.R.ilse_power_damage);
     }
+    for (const q of pwrs(p)) if (q.t === 'stripBuff') { const u = pick(S, p.board); if (u) { u.bA += q.a; u.bH += q.h; emit(S, { e: 'buff', side: pi, uid: u.uid, a: q.a, h: q.h }); } }
     for (const u of p.board.slice()) { const d = def(u.id); if (d.onStrip) runFx(S, pi, d.onStrip, null, u); }
     cleanup(S);
     return true;
@@ -307,7 +334,8 @@ window.AshfallEngine = (() => {
     if (ref.uid === LEADER) damageLeader(S, op, effAtk(S, pi, u), pi); // leaders don't hit back
     else {
       const t = findUnit(S, op, ref.uid);
-      const a = effAtk(S, pi, u) + typeBonus(S, u, t), b = effAtk(S, op, t); // melee: both hit at once
+      let hunt = 0; if (t.dmg > 0) for (const q of pwrs(S.p[pi])) if (q.t === 'hunt') hunt += q.a;
+      const a = effAtk(S, pi, u) + typeBonus(S, u, t) + hunt, b = effAtk(S, op, t); // melee: both hit at once
       damageUnit(S, op, t, a); damageUnit(S, pi, u, b);
     }
     cleanup(S);

@@ -560,10 +560,19 @@ class Ashfall:
         return self.state()
 
     # -- decks ------------------------------------------------------------------------------------------
+    def ready_deck(self, leader):
+        """A leader's ready-made deck: one of the four, or a boss that has joined you."""
+        if leader in self.cards['decks']:
+            return self.cards['decks'][leader]
+        if leader in self.recruits():
+            return self.cards['foes'][leader]['deck']
+        return None
+
     def save_deck(self, leader, cards):
-        if leader not in self.cards['decks'] or not isinstance(cards, list):
+        ready = self.ready_deck(leader)
+        if not ready or not isinstance(cards, list):
             raise ValueError('bad deck')
-        f = self.by_id[self.cards['decks'][leader][0]]['f']
+        f = self.by_id[ready[0]]['f']
         owned, counts = self.save.collection(), {}
         for cid in cards:
             c = self.by_id.get(cid)
@@ -572,8 +581,8 @@ class Ashfall:
             counts[cid] = counts.get(cid, 0) + 1
             if counts[cid] > min(MAX_COPIES, owned.get(cid, 0)):
                 raise ValueError(f'You own {owned.get(cid, 0)} {c["name"]}')
-        if len(cards) != len(self.cards['decks'][leader]):
-            raise ValueError(f'A deck needs exactly {len(self.cards["decks"][leader])} cards')
+        if len(cards) != len(ready):
+            raise ValueError(f'A deck needs exactly {len(ready)} cards')
         with self.lock, self.save.db:
             self.save.db.execute('INSERT OR REPLACE INTO decks VALUES (?, ?)', (leader, json.dumps(cards)))
         return self.state()
@@ -624,6 +633,8 @@ class Ashfall:
                 'decks': {r[0]: json.loads(r[1]) for r in self.save.db.execute('SELECT leader, cards FROM decks')},
                 'mastery': mastery,
                 'trophies': self.trophies(entries),
+                'recruits': self.recruits(),
+                'board': self.board(entries),
                 'recent': [{'date': e['date'], 'summary': e['summary'], 'caps': e['caps']}
                            for e in sorted(entries, key=lambda e: e['date'] or '', reverse=True)[:8]],
             }
@@ -1124,6 +1135,75 @@ class Ashfall:
                 W['won_ts'] = now_iso()
                 self._week_save(wk, W)
 
+
+    # -- recruits: bosses who join your roster -------------------------------------------------------------
+    def recruits(self):
+        """Region bosses you have beaten, raid bosses beaten RAID_RECRUIT_WINS times, and The Gauntlet once beaten
+        on race day."""
+        if not self.map:
+            return []
+        out = [wasteland.BOSSES[r][0] for (r,) in self.save.db.execute('SELECT region FROM bosses ORDER BY won_ts')
+               if r in wasteland.BOSSES]
+        wins = self.raid_wins()
+        out += [b for b in wasteland.RAID_BOSSES + [wasteland.RACE_BOSS]
+                if wins.get(b, 0) >= (1 if b == wasteland.RACE_BOSS else wasteland.RAID_RECRUIT_WINS)]
+        return [f for f in out if f in self.cards.get('foes', {})]
+
+    def raid_wins(self):
+        wins = {}
+        for (data,) in self.save.db.execute('SELECT data FROM weekly'):
+            W = json.loads(data)
+            if W.get('won_ts'):
+                b = W['raid']['boss']
+                wins[b] = wins.get(b, 0) + 1
+        return wins
+
+    # -- the Today board on the home screen ------------------------------------------------------------------
+    def board(self, entries):
+        if not self.map or not self.opts.get('activity_entity'):
+            return None
+        wk = wasteland.week_key(datetime.date.today())
+        W = self._week(wk)
+        R = self.raid(wk, entries)
+        day = today()
+        enc = self.save.db.execute("SELECT COUNT(*) FROM encounters WHERE status = 'open' AND expires > ?", (day,)).fetchone()[0]
+        b = W['bounty']
+        renown = self.renown()
+        beaten = {r for (r,) in self.save.db.execute('SELECT region FROM bosses')}
+        tried = {int(r) for (r,) in self.save.db.execute("SELECT ref FROM fights WHERE kind = 'boss' AND day = ?", (day,))}
+        ready, nxt = [], None
+        for i, reg in enumerate(self.map['regions']):
+            if i in beaten:
+                continue
+            need = wasteland.renown_need(int(reg.get('tier', 1)))
+            if renown[i] >= need and i not in tried:
+                ready.append({'region': i, 'boss': reg['boss']})
+            elif renown[i] < need and (nxt is None or need - renown[i] < nxt['left']):
+                nxt = {'region': i, 'name': reg['name'], 'renown': renown[i], 'need': need, 'left': need - renown[i]}
+        todays = [e for e in entries if str(e.get('date'))[:10] == day]
+        trained = [e for e in todays if wasteland.training_hit(e)]
+        line = (trained or todays or [None])[-1]
+        race = None
+        raw = str(self.opts.get('race_day') or '').strip()
+        try:
+            rd = datetime.date.fromisoformat(raw[:10]) if raw else None
+        except ValueError:
+            rd = None
+        if rd and rd >= datetime.date.today():
+            race = {'name': raw[10:].strip() or 'Race day', 'days': (rd - datetime.date.today()).days}
+        wins = self.raid_wins()
+        return {'raid': {'boss': R['boss'], 'hp': R['hp'], 'max': R['max'], 'won': R['won'], 'can_fight': R['can_fight'],
+                         'tried_today': R['tried_today'], 'race': R['race'],
+                         'recruit': {'wins': wins.get(R['boss'], 0),
+                                     'need': 1 if R['boss'] == wasteland.RACE_BOSS else wasteland.RAID_RECRUIT_WINS}},
+                'encounters': enc,
+                'caches': {'left': sum(1 for c in W['caches'] if not c.get('found')), 'total': len(W['caches'])},
+                'bounty': {'txt': b['txt'], 'progress': self._bounty_progress(wk, b), 'target': b['target'],
+                           'done': bool(W.get('bounty_paid'))},
+                'bosses_ready': ready, 'next_boss': nxt,
+                'today': line['summary'] if line else '',
+                'race': race, 'days_left': 7 - (datetime.date.today() - self._monday(wk)).days}
+
     # -- fights from the map: encounters, region bosses, the raid -------------------------------------------------
     def start_fight(self, kind, ref):
         if not self.map:
@@ -1194,7 +1274,7 @@ class Ashfall:
                     self._ledger_once(f'boss:{r}', day, 'boss', caps,
                                       [{'type': 'card', 'id': '', 'rarity': rarity, 'name': reg['boss']}],
                                       f"+{caps} caps · Beat {reg['boss']}, boss of {reg['name']}")
-                    msg = f'+{caps} CAPS and a {rarity} card: {reg["name"]} is yours'
+                    msg = f'+{caps} CAPS and a {rarity} card. {reg["boss"]} joins your leaders'
                 elif kind == 'raid':
                     msg = f'{dealt} damage to the raid boss'
                 self._record_duel(won, leader, foe, turns, cards, caps)
@@ -1202,6 +1282,8 @@ class Ashfall:
                 W = self._week(ref)
                 self._pay_raid(ref, W, 'duel')
                 msg = 'RAID BOSS DOWN: the chest is in the ledger'
+                if foe in self.recruits():
+                    msg += f". {self.cards['foes'][foe]['name']} joins your leaders"
             return {'caps': caps, 'msg': msg, 'map': self.map_state(sync=False), 'state': self.state()}
 
     # -- packs --------------------------------------------------------------------------------------------

@@ -648,6 +648,66 @@ class QuestTests(unittest.TestCase):
         self.assertLess(app.price('scrap_crate'), price)
 
 
+class RecruitTests(unittest.TestCase):
+    def app(self):
+        a = make_app([], activity_entity='sensor.run')
+        a.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        return a
+
+    def unlock(self, app, region):
+        ids = [p['id'] for p in MAP['place_list'] if p['region'] == region][:40]
+        with app.save.db:
+            for pid in ids:
+                app.save.db.execute('INSERT INTO discoveries VALUES (?, ?, ?, ?, ?)', (pid, server.now_iso(), 'test', None, 0))
+
+    def test_a_beaten_region_boss_joins_and_takes_a_deck(self):
+        app = self.app()
+        self.unlock(app, 0)
+        self.assertEqual(app.state()['board']['bosses_ready'][0]['boss'], MAP['regions'][0]['boss'])
+        boss = wasteland.BOSSES[0][0]
+        with self.assertRaises(ValueError):  # not yours yet
+            app.save_deck(boss, CARDS['foes'][boss]['deck'])
+        f = app.start_fight('boss', 0)
+        res = app.finish_fight(f['fight'], True, leader='kett')
+        self.assertIn('joins your leaders', res['msg'])
+        self.assertEqual(res['state']['recruits'], [boss])
+        self.assertEqual(res['state']['board']['bosses_ready'], [])
+        deck = list(CARDS['foes'][boss]['deck'])
+        owned = app.save.collection()
+        deck = [c for c in deck if owned.get(c)] or deck
+        with app.save.db:  # own every card in the ready-made deck
+            for cid in set(CARDS['foes'][boss]['deck']):
+                app.save.db.execute('INSERT OR REPLACE INTO collection VALUES (?, ?)', (cid, 2))
+        st = app.save_deck(boss, CARDS['foes'][boss]['deck'])
+        self.assertIn(boss, st['decks'])
+
+    def test_raid_boss_joins_after_three_wins_and_the_gauntlet_after_one(self):
+        app = self.app()
+        boss = wasteland.RAID_BOSSES[0]
+        for i, wk in enumerate(['2026-W40', '2026-W41']):
+            app._week_save(wk, {'caches': [], 'bounty': {}, 'raid': {'boss': boss, 'max': 200, 'race': None},
+                                'won_ts': '2026-10-01T00:00:00+00:00'})
+        self.assertNotIn(boss, app.recruits())
+        app._week_save('2026-W42', {'caches': [], 'bounty': {}, 'raid': {'boss': boss, 'max': 200, 'race': None},
+                                    'won_ts': '2026-10-08T00:00:00+00:00'})
+        self.assertIn(boss, app.recruits())
+        app._week_save('2027-W03', {'caches': [], 'bounty': {}, 'raid': {'boss': wasteland.RACE_BOSS, 'max': 300,
+                                    'race': ['2027-01-21', 'Race']}, 'won_ts': '2027-01-21T12:00:00+00:00'})
+        self.assertIn(wasteland.RACE_BOSS, app.recruits())
+
+    def test_board_shows_the_day(self):
+        day = TODAY.isoformat()
+        app = make_app([item(30, 's1', kind='session', date=day, uid='u1')], activity_entity='sensor.run',
+                       race_day=(TODAY + datetime.timedelta(days=10)).isoformat() + ' Test Race')
+        app.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        b = app.state()['board']
+        self.assertEqual(b['raid']['hp'], b['raid']['max'] - wasteland.RAID_HIT)
+        self.assertEqual(b['race'], {'name': 'Test Race', 'days': 10})
+        self.assertTrue(b['today'])
+        self.assertEqual(b['next_boss']['region'], 0)
+        self.assertIsNone(make_app([]).state()['board'])
+
+
 class CardsJsonTests(unittest.TestCase):
     def test_cards_json_matches_cards_js(self):
         import subprocess

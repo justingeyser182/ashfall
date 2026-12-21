@@ -387,10 +387,10 @@ BOSSES = {
     3: ('hollowreeve', {'bonusHp': 10, 'armor': 3}),
     4: ('blackshuck', {'bonusHp': 10, 'armor': 3}),
     5: ('warrenbeast', {'bonusHp': 10, 'armor': 4}),
-    6: ('greenchildren', {'bonusHp': 14, 'armor': 5}),
+    6: ('greenchildren', {'bonusHp': 16, 'armor': 5}),
     7: ('fentiger', {'bonusHp': 12, 'armor': 4, 'ironWill': True}),
     8: ('wildman', {'bonusHp': 14, 'armor': 5, 'ironWill': True}),
-    9: ('docksideking', {'bonusHp': 10, 'armor': 4}),
+    9: ('docksideking', {'bonusHp': 14, 'armor': 5}),
 }
 
 
@@ -405,6 +405,7 @@ def boss_reward(tier):
 
 RAID_BOSSES = ['scrapking', 'motherrust', 'warmonger']
 RACE_BOSS = 'gauntlet'
+RAID_RECRUIT_WINS = 3    # beat the same raid boss this many weeks and it joins you
 RAID_HP, RACE_HP = 200, 300
 RAID_DUEL_HP = 40           # the most HP the boss brings to one duel
 RAID_FLOOR = 10             # training alone can't take the boss below this: the last blow is a duel

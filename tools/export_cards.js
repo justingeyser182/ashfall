@@ -9,6 +9,7 @@ const D = window.ASHFALL_DATA;
 const out = {
   cards: D.cards.map(c => ({ id: c.id, name: c.name, f: c.f, k: c.k, cost: c.cost, rarity: c.rarity })),
   decks: D.decks,
+  foes: Object.fromEntries(D.foes.map(f => [f.id, { name: f.name, f: f.f, deck: f.deck, recruit: !!f.pwr }])),
 };
 fs.writeFileSync(www + '/cards.json', JSON.stringify(out, null, 1) + '\n');
 console.log('wrote', out.cards.length, 'cards');

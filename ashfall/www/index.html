@@ -256,7 +256,14 @@ function validDeck(leader, deck) {
   for (const id of deck) { const c = D.byId[id]; if (!c || c.f !== f) return false; counts[id] = (counts[id] || 0) + 1; if (counts[id] > owned(id)) return false; }
   return true;
 }
-function deckFor(leader) { const d = savedDecks[leader]; return validDeck(leader, d) ? d.slice() : D.decks[leader].slice(); }
+const readyDeck = leader => (D.decks[leader] || D.leaderById[leader].deck).slice();
+function deckFor(leader) { const d = savedDecks[leader]; return validDeck(leader, d) ? d.slice() : readyDeck(leader); }
+// Your leaders: the four, then bosses who have joined you (?roster=all shows every boss, for testing).
+function roster() {
+  const ids = params.get('roster') === 'all' ? D.foes.filter(f => f.pwr).map(f => f.id) : (live.on && live.st.recruits) || [];
+  return D.leaders.concat(ids.map(id => D.leaderById[id]).filter(Boolean));
+}
+const goalN = L => L.goalN || tune[L.goalKey];
 
 // ---- Scenes ---------------------------------------------------------------------------
 let scene, state;
@@ -792,7 +799,7 @@ function holdTarget(x, y) {
     return i >= 0 ? cardZoom(D.byId[live.opened.cards[i].id]) : null;
   }
   if (scene === 'styles') return styleTarget(x, y);
-  if (scene === 'title') { const i = D.leaders.findIndex((L, j) => inside(TITLE_CARD(j), x, y)); return i >= 0 ? { leader: D.leaders[i], notes: ['Goal: ' + D.leaders[i].goalTxt(tune[D.leaders[i].goalKey]), 'Power: ' + D.leaders[i].powerTxt] } : null; }
+  if (scene === 'title') { const P = rosterPage(), i = P.findIndex((L, j) => inside(TITLE_CARD(j), x, y)); return i >= 0 ? { leader: P[i], notes: ['Goal: ' + P[i].goalTxt(goalN(P[i])), 'Power: ' + P[i].powerTxt].concat(P[i].foe ? [P[i].style.replace('Boss of', 'Was the boss of') + '.'] : []) } : null; }
   return null;
 }
 const zoomEl = document.getElementById('zoom'), zoomCanvas = zoomEl.querySelector('.base'), zoomNotes = zoomEl.querySelector('.notes');
@@ -947,7 +954,66 @@ function drawPlay() {
 }
 
 // ---- Title: pick a leader --------------------------------------------------------------------
-const TITLE_CARD = i => ({ x: 70 + i * 290, y: 170, w: 270, h: 380 });
+const TITLE_K = 0.76, TITLE_CARD = i => ({ x: 30 + i * 218, y: 166, w: 270 * TITLE_K, h: 380 * TITLE_K });
+const ROSTER_BTN = { prev: { x: 236, y: 468, w: 56, h: 40 }, next: { x: 628, y: 468, w: 56, h: 40 } };
+const BOARD = { x: 908, y: 100, w: 352, h: 470 };
+let rosterAt = 0;
+function rosterPage() { const R = roster(); rosterAt = Math.max(0, Math.min(rosterAt, Math.ceil(R.length / 4) - 1)); return R.slice(rosterAt * 4, rosterAt * 4 + 4); }
+function leaderCardAt(L, r, sel) { ctx.save(); ctx.translate(r.x, r.y); ctx.scale(TITLE_K, TITLE_K); leaderCard(L, { x: 0, y: 0, w: 270, h: 380 }, sel); ctx.restore(); }
+function boardRows() {
+  const b = live.on && live.st.board; if (!b) return [];
+  const rows = [], y0 = BOARD.y + 56;
+  const R = b.raid, rec = R.recruit;
+  rows.push({ k: 'raid', h: 74, go: () => { goMap(); wl.pick = { t: 'raid' }; } });
+  if (b.bosses_ready.length) rows.push({ k: 'boss', h: 40, go: () => { goMap(); wl.pick = { t: 'boss', r: b.bosses_ready[0].region }; } });
+  rows.push({ k: 'enc', h: 40, go: () => { goMap(); wl.tab = 'week'; } });
+  rows.push({ k: 'cache', h: 40, go: () => { goMap(); wl.tab = 'week'; } });
+  rows.push({ k: 'bounty', h: 56, go: () => { goMap(); wl.tab = 'week'; } });
+  if (!b.bosses_ready.length && b.next_boss) rows.push({ k: 'next', h: 40, go: () => { goMap(); wl.pick = { t: 'boss', r: b.next_boss.region }; } });
+  let y = y0; for (const r of rows) { r.r = { x: BOARD.x + 8, y, w: BOARD.w - 16, h: r.h - 4 }; y += r.h; }
+  return rows;
+}
+function drawBoard() {
+  const g = ctx, B = BOARD;
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(B.x, B.y, B.w, B.h, 12); }, '#efe3c6', 4);
+  A.hatchRect(g, B.x, B.y, B.w, B.h, 'rgba(23,17,13,0.06)', 10);
+  const d = new Date(), b = live.on && live.st.board;
+  A.outlinedText(g, 'TODAY', B.x + 20, B.y + 26, 24, '#fff3dc', 'left', FONT, A.INK, 5);
+  body(d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }), B.x + B.w - 14, B.y + 26, 13, '#5a4a3a', 'right');
+  if (!b) {
+    (live.on ? ['Set activity_entity in the App options', 'to bring the map, raids and', 'encounters to this board.'] : ['Open Ashfall from Home Assistant:', 'your raid, encounters, caches and', 'bounty show here each day.']).forEach((l, i) => body(l, B.x + 18, B.y + 70 + i * 22, 14, A.INK));
+    return;
+  }
+  body(b.today ? b.today.slice(0, 44) : 'Nothing in the ledger yet today.', B.x + 16, B.y + 46, 12, b.today ? '#3a6a20' : '#5a4a3a');
+  const t = performance.now() / 1000;
+  for (const row of boardRows()) {
+    const r = row.r, x = r.x + 8, cy = r.y + 14;
+    g.fillStyle = 'rgba(255,255,255,0.35)'; g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, 8); g.fill();
+    g.strokeStyle = 'rgba(42,29,22,0.25)'; g.lineWidth = 1.5; g.stroke();
+    if (row.k === 'raid') {
+      const R = b.raid;
+      A.outlinedText(g, `RAID: ${foeName(R.boss).toUpperCase()}`, x, cy + 2, 15, R.won ? '#c8ff9a' : '#ffb0a0', 'left', FONT, A.INK, 3);
+      body(`${b.days_left}d left`, r.x + r.w - 8, cy + 2, 11, '#5a4a3a', 'right');
+      bar(x, cy + 14, r.w - 16, 16, R.hp / R.max, R.won ? '#3aa040' : '#e8322b', R.won ? 'BEATEN' : `${R.hp} / ${R.max} HP`);
+      const rec = R.recruit;
+      body(R.won ? `Beaten ${rec.wins}/${rec.need}: ${rec.wins >= rec.need ? 'it has joined you' : 'beat it again to recruit'}` : R.can_fight ? 'Raid duel ready: tap to fight' : 'Next raid duel tomorrow', x, cy + 44, 12, R.can_fight && !R.won ? '#a8201a' : A.INK);
+    } else if (row.k === 'boss') {
+      g.save(); g.shadowColor = '#d08aff'; g.shadowBlur = 10 + Math.sin(t * 4) * 5;
+      A.outlinedText(g, `${b.bosses_ready[0].boss.toUpperCase()} WAITS`, x, cy + 2, 14, '#e0b0ff', 'left', FONT, A.INK, 3); g.restore();
+      body('Beat it and it joins your leaders', x, cy + 20, 12, A.INK);
+    } else if (row.k === 'enc') {
+      body(b.encounters ? `${b.encounters} encounter${b.encounters > 1 ? 's' : ''} waiting on your routes` : 'No encounters: your next run brings one', x, cy + 6, 13, b.encounters ? '#a8201a' : A.INK);
+    } else if (row.k === 'cache') {
+      body(b.caches.total ? `${b.caches.left} of ${b.caches.total} treasure caches still buried` : 'Caches appear once a run is read', x, cy + 6, 13, A.INK);
+    } else if (row.k === 'bounty') {
+      body('Bounty: ' + b.bounty.txt.replace(' this week', ''), x, cy + 2, 12, A.INK);
+      bar(x, cy + 14, r.w - 16, 14, b.bounty.progress / b.bounty.target, '#f2a020', b.bounty.done ? 'DONE' : `${b.bounty.progress} / ${b.bounty.target}`);
+    } else if (row.k === 'next') {
+      body(`Next boss: ${b.next_boss.name}, renown ${b.next_boss.renown}/${b.next_boss.need}`, x, cy + 6, 12, A.INK);
+    }
+  }
+  if (b.race) A.outlinedText(g, b.race.days ? `${b.race.name.toUpperCase()} IN ${b.race.days} DAY${b.race.days > 1 ? 'S' : ''}` : `${b.race.name.toUpperCase()}: TODAY`, B.x + B.w / 2, B.y + B.h - 18, 14, '#ffe14a', 'center', FONT, A.INK, 4);
+}
 const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 }, shop: { x: 896, y: 606, w: 130, h: 54 }, kit: { x: 1046, y: 606, w: 130, h: 54 }, map: { x: 300, y: 606, w: 130, h: 54 } };
 function leaderCard(L, r, sel) {
   const g = ctx, F = A.FACTION[L.f];
@@ -960,24 +1026,27 @@ function leaderCard(L, r, sel) {
   g.drawImage(A.figureCanvas(L.art, false), r.x + r.w / 2 - 110, r.y + 20, 220, 220);
   g.restore(); g.strokeStyle = A.INK; g.lineWidth = 3.5; g.beginPath(); g.roundRect(r.x + 10, r.y + 44, r.w - 20, 176, 8); g.stroke();
   A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 8, r.y + 6, r.w - 16, 34, 6); }, A.INK, 0);
-  A.outlinedText(g, L.name.toUpperCase(), r.x + r.w / 2, r.y + 24, 24, '#fff3dc', 'center', FONT, A.INK, 2);
+  const nm = L.name.toUpperCase(); let ns = 24; g.font = `${ns}px ${FONT}`; while (ns > 13 && g.measureText(nm).width > r.w - 26) { ns--; g.font = `${ns}px ${FONT}`; }
+  A.outlinedText(g, nm, r.x + r.w / 2, r.y + 24, ns, '#fff3dc', 'center', FONT, A.INK, 2);
   A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 10, r.y + 228, r.w - 20, r.h - 238, 8); }, '#efe3c6', 3);
-  const tagS = `${L.f === 'RR' ? 'RUST RAIDERS' : 'VAULT REMNANT'} · ${L.style.toUpperCase()}`; g.font = `16px ${FONT}`;
-  A.outlinedText(g, tagS, r.x + r.w / 2, r.y + 246, g.measureText(tagS).width > r.w - 30 ? 13 : 16, L.f === 'RR' ? '#d9682b' : '#2f8f9d', 'center', FONT, A.INK, 3);
+  const tagS = L.foe ? L.style.toUpperCase().replace('BOSS OF ', 'BOSS · ').replace('THE ', '') : `${L.f === 'RR' ? 'RUST RAIDERS' : 'VAULT REMNANT'} · ${L.style.toUpperCase()}`;
+  let ts = 16; g.font = `${ts}px ${FONT}`; while (ts > 10 && g.measureText(tagS).width > r.w - 30) { ts--; g.font = `${ts}px ${FONT}`; }
+  A.outlinedText(g, tagS, r.x + r.w / 2, r.y + 246, ts, L.f === 'RR' ? '#d9682b' : '#2f8f9d', 'center', FONT, A.INK, 3);
   g.font = `bold 14px ${A.BODY}`; let ty = r.y + 272;
-  for (const l of A.wrap(g, 'Goal: ' + L.goalTxt(tune[L.goalKey]), r.w - 40)) { body(l, r.x + 20, ty, 14, A.INK); ty += 18; }
+  for (const l of A.wrap(g, 'Goal: ' + L.goalTxt(goalN(L)), r.w - 40)) { body(l, r.x + 20, ty, 14, A.INK); ty += 18; }
   ty += 4; g.font = `14px ${A.BODY}`;
   for (const l of A.wrap(g, 'Power: ' + L.powerTxt, r.w - 40)) { ctx.font = `14px ${A.BODY}`; ctx.fillStyle = '#3a2a1a'; ctx.textAlign = 'left'; ctx.fillText(l, r.x + 20, ty); ty += 18; }
 }
-function logo(y) {
+function logo(y, x = 640, k = 1) {
   const g = ctx;
-  A.inkFill(g, () => A.burstPath(g, 640, y, 300, 230, 18, 0.1), '#d9682b', 5);
-  g.save(); g.translate(640, y); g.scale(1, 0.32); A.inkFill(g, () => A.burstPath(g, 0, 0, 380, 300, 18, 0.1), '#f2c33a', 5); g.restore();
-  g.save(); g.translate(640, y); g.rotate(-0.04);
+  if (k !== 1) { g.save(); g.translate(x, y); g.scale(k, k); g.translate(-x, -y); logo(y, x); g.restore(); return; }
+  A.inkFill(g, () => A.burstPath(g, x, y, 300, 230, 18, 0.1), '#d9682b', 5);
+  g.save(); g.translate(x, y); g.scale(1, 0.32); A.inkFill(g, () => A.burstPath(g, 0, 0, 380, 300, 18, 0.1), '#f2c33a', 5); g.restore();
+  g.save(); g.translate(x, y); g.rotate(-0.04);
   A.outlinedText(g, 'ASHFALL DUEL', 0, 4, 78, '#fff3dc', 'center', FONT, A.INK, 12);
   g.restore();
 }
-function titleIndex() { return D.leaders.findIndex(l => l.id === chosenLeader); }
+function titleIndex() { return roster().findIndex(l => l.id === chosenLeader); }
 function goDeck() { deckState = { leader: chosenLeader, deck: deckFor(chosenLeader), msg: '' }; scene = 'deck'; }
 
 // ---- Deck builder ------------------------------------------------------------------------------
@@ -1405,11 +1474,12 @@ function drawPick(X) {
     lines = c.found ? [`Dug up near ${c.near}`, '+30 caps and a card'] : ['Buried somewhere in the gold', 'circle, away from the main roads.', `Run within ${st.week.cache_find_m} m to dig it up:`, '30 caps and a card', '(5% legendary).', 'Gone when the week ends.'];
   } else if (pk.t === 'raid') {
     const R = st.raid; title = foeName(R.boss); portrait(R.boss);
-    lines = [R.race ? 'Race-day raid boss' : 'This week\'s raid boss', `${R.hp} / ${R.max} HP, phase ${R.phase}`, 'Sessions on your plan hit it;', 'a duel lands the last blow.', R.stronghold ? (R.stronghold.done ? 'Stronghold stormed' : `Run past ${R.stronghold.name.split(',')[0].slice(0, 24)}`) : '', R.stronghold && !R.stronghold.done ? 'for 50 caps and 25 damage' : ''];
+    const rec = live.st.board && live.st.board.raid.recruit;
+    lines = [(R.race ? 'Race-day raid boss' : 'This week\'s raid boss') + (rec ? ` · beaten ${rec.wins}/${rec.need} to recruit` : ''), `${R.hp} / ${R.max} HP, phase ${R.phase}`, 'Sessions on your plan hit it;', 'a duel lands the last blow.', R.stronghold ? (R.stronghold.done ? 'Stronghold stormed' : `Run past ${R.stronghold.name.split(',')[0].slice(0, 24)}`) : '', R.stronghold && !R.stronghold.done ? 'for 50 caps and 25 damage' : ''];
     act = R.won ? 'BEATEN' : R.tried_today ? 'TOMORROW' : 'RAID DUEL'; actOn = R.can_fight && !wl.busy;
   } else if (pk.t === 'boss') {
     const R = d.regions[pk.r], s = st.regions[pk.r], b = s.boss; title = R.boss; portrait(b.foe);
-    lines = [`Boss of ${R.name}`, `Tier ${R.tier}`, `Renown ${s.renown} / ${s.need}`, `Win: +${b.reward[0]} caps`, `and a ${b.reward[1]} card`, b.won ? 'Beaten' : !b.unlocked ? 'Find places, win encounters and' : b.tried_today ? 'One try a day: back tomorrow' : 'Ready to fight', !b.won && !b.unlocked ? 'dig up caches here to unlock' : ''];
+    lines = [`Boss of ${R.name}`, `Tier ${R.tier} · joins you when beaten`, `Renown ${s.renown} / ${s.need}`, `Win: +${b.reward[0]} caps`, `and a ${b.reward[1]} card`, b.won ? 'Beaten' : !b.unlocked ? 'Find places, win encounters and' : b.tried_today ? 'One try a day: back tomorrow' : 'Ready to fight', !b.won && !b.unlocked ? 'dig up caches here to unlock' : ''];
     act = b.won ? 'BEATEN' : !b.unlocked ? 'LOCKED' : b.tried_today ? 'TOMORROW' : 'FIGHT'; actOn = b.unlocked && !b.won && !b.tried_today && !wl.busy;
   }
   A.outlinedText(g, title.toUpperCase().slice(0, 26), X + 160, 118, 19, '#fff', 'center', FONT, A.INK, 4);
@@ -1605,7 +1675,10 @@ const scenes = {
   title: {
     update() {
       for (const m of mouse.q) if (m.t === 'up' && !m.moved) {
-        D.leaders.forEach((L, i) => { if (inside(TITLE_CARD(i), m.x, m.y)) { if (chosenLeader === L.id) startMulligan(); else { chosenLeader = L.id; sfx.click(); } } });
+        rosterPage().forEach((L, i) => { if (inside(TITLE_CARD(i), m.x, m.y)) { if (chosenLeader === L.id) startMulligan(); else { chosenLeader = L.id; sfx.click(); } } });
+        if (roster().length > 4 && inside(ROSTER_BTN.prev, m.x, m.y)) { rosterAt = (rosterAt + Math.ceil(roster().length / 4) - 1) % Math.ceil(roster().length / 4); sfx.click(); }
+        if (roster().length > 4 && inside(ROSTER_BTN.next, m.x, m.y)) { rosterAt = (rosterAt + 1) % Math.ceil(roster().length / 4); sfx.click(); }
+        for (const row of boardRows()) if (scene === 'title' && inside(row.r, m.x, m.y)) { sfx.click(); row.go(); break; }
         if (scene === 'title' && inside(TITLE_BTN.fight, m.x, m.y)) startMulligan();
         else if (scene === 'title' && inside(TITLE_BTN.deck, m.x, m.y)) goDeck();
         else if (scene === 'title' && live.on && inside(TITLE_BTN.shop, m.x, m.y)) goShop();
@@ -1614,9 +1687,9 @@ const scenes = {
       }
       mouse.q.length = 0;
       if (scene !== 'title') return;
-      const i = titleIndex();
-      if (pressed('ArrowRight')) { chosenLeader = D.leaders[(i + 1) % 4].id; sfx.click(); }
-      if (pressed('ArrowLeft')) { chosenLeader = D.leaders[(i + 3) % 4].id; sfx.click(); }
+      const R = roster(), i = Math.max(0, titleIndex()), n = R.length;
+      if (pressed('ArrowRight')) { chosenLeader = R[(i + 1) % n].id; rosterAt = Math.floor(((i + 1) % n) / 4); sfx.click(); }
+      if (pressed('ArrowLeft')) { chosenLeader = R[(i + n - 1) % n].id; rosterAt = Math.floor(((i + n - 1) % n) / 4); sfx.click(); }
       if (pressed('KeyD')) goDeck();
       else if (pressed('KeyS') && live.on) goShop();
       else if (pressed('KeyK') && live.on) goKit();
@@ -1626,9 +1699,15 @@ const scenes = {
     },
     draw() {
       ctx.drawImage(A.paper(W, H), 0, 0, W, H);
-      logo(80);
-      A.outlinedText(ctx, 'PICK YOUR LEADER: A WASTELAND CARD DUEL', 640, 150, 20, '#fff3dc', 'center', FONT, A.INK, 4);
-      D.leaders.forEach((L, i) => leaderCard(L, TITLE_CARD(i), L.id === chosenLeader));
+      logo(64, 460, 0.52);
+      A.outlinedText(ctx, 'PICK YOUR LEADER', 460, 150, 20, '#fff3dc', 'center', FONT, A.INK, 4);
+      rosterPage().forEach((L, i) => leaderCardAt(L, TITLE_CARD(i), L.id === chosenLeader));
+      const nR = roster().length;
+      if (nR > 4) {
+        button(ROSTER_BTN.prev, '<', '#6a5a4a', true, false, 24); button(ROSTER_BTN.next, '>', '#6a5a4a', true, false, 24);
+        A.outlinedText(ctx, `LEADERS ${rosterAt + 1} / ${Math.ceil(nR / 4)} · ${nR - 4} JOINED`, 460, 490, 15, '#fff3dc', 'center', FONT, A.INK, 3);
+      } else if (live.on && live.st.board) A.outlinedText(ctx, 'Beat a region boss and it joins your leaders', 460, 490, 14, '#cfc3ad', 'center', FONT, A.INK, 3);
+      drawBoard();
       button(TITLE_BTN.fight, 'FIGHT', '#d9682b', true, true, 36);
       button(TITLE_BTN.deck, 'EDIT DECK', '#2f8f9d', true, false, 22);
       button(TITLE_BTN.map, 'MAP', '#5a6ab8', true, false, 22);
@@ -1652,7 +1731,7 @@ const scenes = {
         if (m.t === 'up' && m.moved) continue;
         deckPool().forEach((c, i) => { if (inside(POOL_R(i), m.x, m.y)) (m.t === 'right' ? deckRemove : deckAdd)(c.id); });
         rows.forEach(row => { if (inside(row.r, m.x, m.y)) deckRemove(row.id); });
-        if (m.t === 'up' && inside(DECK_BTN.ready, m.x, m.y)) { deckState.deck = D.decks[deckState.leader].slice(); deckState.msg = 'Ready-made deck loaded'; }
+        if (m.t === 'up' && inside(DECK_BTN.ready, m.x, m.y)) { deckState.deck = readyDeck(deckState.leader); deckState.msg = 'Ready-made deck loaded'; }
         if (m.t === 'up' && inside(DECK_BTN.done, m.x, m.y)) deckDone();
       }
       mouse.q.length = 0;

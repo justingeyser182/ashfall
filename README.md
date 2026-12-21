@@ -8,7 +8,7 @@ Open `ashfall/www/index.html` in a browser. Opened this way, every card is unloc
 
 ## Home Assistant App
 
-The `ashfall/` folder is a Home Assistant App (formerly called an add-on) with an **Ashfall** sidebar panel. It reads your caps from `todo.ashfall_ledger` and sells Scrap Crates, Rare Caches and Hoards. It keeps your card collection, saved decks and card mastery, and adds +20 caps to the ledger for your first duel win each day. The Kit screen spends your Endurance, Strength and Recovery points on a skill tree, and turns gym-drop Stims into one-duel boosts. The Map screen shows Norfolk and Suffolk under fog: your Strava runs clear it and find places that pay caps and cards. Back roads and new ground pay more than the same old loop, and each week brings treasure caches, a bounty and a raid boss your planned sessions wear down; encounters and region bosses are fought as duels. See `ashfall/DOCS.md` for details.
+The `ashfall/` folder is a Home Assistant App (formerly called an add-on) with an **Ashfall** sidebar panel. It reads your caps from `todo.ashfall_ledger` and sells Scrap Crates, Rare Caches and Hoards. It keeps your card collection, saved decks and card mastery, and adds +20 caps to the ledger for your first duel win each day. The Kit screen spends your Endurance, Strength and Recovery points on a skill tree, and turns gym-drop Stims into one-duel boosts. The Map screen shows Norfolk and Suffolk under fog: your Strava runs clear it and find places that pay caps and cards. Back roads and new ground pay more than the same old loop, and each week brings treasure caches, a bounty and a raid boss your planned sessions wear down; encounters and region bosses are fought as duels, and beaten bosses join your leaders. The title screen's Today board lists what's waiting. See `ashfall/DOCS.md` for details.
 
 **Install:** Settings → Apps → App store → ⋮ → Repositories, then add this repository's URL. Home Assistant can only download a **public** repository. Or copy the `ashfall/` folder into the `addons` share (Samba or SSH app) and install it from **Local apps**.
 
@@ -23,7 +23,7 @@ Then open http://127.0.0.1:8099.
 
 **Tests:** `python3 -m unittest discover tests`. After editing `cards.js`, run `node tools/export_cards.js`.
 
-- Pick a leader: Kett, Ilse, Hale or Sato. Then hit FIGHT, or EDIT DECK to build a 20-card deck.
+- Pick a leader: Kett, Ilse, Hale or Sato, or a boss you've recruited. Then hit FIGHT, or EDIT DECK to build a 20-card deck.
 - Keys: 1–8 to pick a card, Enter to play, S to strip, A to attack, C for the Canteen, Space to end your turn, Esc to pause, F to speed up, M to mute.
 
 ## Files
@@ -31,7 +31,7 @@ Then open http://127.0.0.1:8099.
 | File | What it is |
 |---|---|
 | `ashfall/www/engine.js` | Pure rules engine and AI. It doesn't touch the DOM, so it can be reused in a Home Assistant add-on. |
-| `ashfall/www/cards.js` | 48 cards, 4 leaders and the starter decks |
+| `ashfall/www/cards.js` | 48 cards, 4 leaders, 19 foes and bosses, and the starter decks |
 | `ashfall/www/config.js` | Every tuning value (HP, Water, goals, AI depth and more) |
 | `ashfall/www/art.js` | Procedural comic-style art for figures and cards |
 | `ashfall/www/index.html` | Screens, input, animation and sound |

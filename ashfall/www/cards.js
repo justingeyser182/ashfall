@@ -142,10 +142,17 @@ window.ASHFALL_DATA = (() => {
 
   // Map foes: encounters, region bosses and raid bosses. Each borrows one leader's power and goal (`power`);
   // the server sends its boss rules (extra HP, Armour, Survivors already on the board) with each fight.
-  const foe = (id, name, f, power, deck, art, txt) => {
+  // own: a boss's own goal and powers ({ goal, goalN, goalTxt, powerTxt, pwr }), which it keeps when it joins you.
+  const foe = (id, name, f, power, deck, art, txt, own) => {
     const L = leaders.find(l => l.id === power);
+    if (own) return { id, name, f, style: txt, art, foe: true, deck, ...own };
     return { id, name, f, power, goal: L.goal, goalKey: L.goalKey, goalTxt: L.goalTxt, powerTxt: L.powerTxt, style: txt, art, foe: true, deck };
   };
+  const G = {
+    absorb: n => `Absorb ${n} damage with Armour or Guard`, kills: n => `Wreck ${n} enemy Survivors`,
+    strip: n => `Strip ${n} cards for parts`, dmg: n => `Deal ${n} damage to the rival leader`, machines: n => `Play ${n} Machines`,
+  };
+  const own = (goal, goalN, powerTxt, ...pwr) => ({ goal, goalN, goalTxt: G[goal === 'dmgLeader' ? 'dmg' : goal], powerTxt, pwr });
   const dogs = [...x2('scavpup', 'bonepicker', 'scraphound', 'runt', 'raider', 'whipper', 'molotov', 'riptear'), 'wreckmaw', 'firebug', 'roadhog', 'warcry'];
   const foes = [
     foe('raiders', 'Road Raiders', 'RR', 'kett', 'kett', { body: 'human', head: 'mohawk', held: 'club', c: '#a8502a', c2: RR2 }, 'Encounter'),
@@ -153,20 +160,20 @@ window.ASHFALL_DATA = (() => {
     foe('scavvers', 'Scavver Gang', 'RR', 'ilse', 'ilse', { body: 'human', head: 'gasmask', held: 'bag', c: '#7a6a4a', c2: RR2 }, 'Encounter'),
     foe('drones', 'Rogue Drones', 'VR', 'sato', 'sato', { body: 'drone', c: '#5a6a70', c2: '#7ff0ff' }, 'Encounter'),
     foe('wardens', 'Rogue Wardens', 'VR', 'hale', 'hale', { body: 'human', head: 'officer', held: 'baton', c: '#3a4a5a', c2: '#f2d24a', build: 'stocky' }, 'Encounter'),
-    foe('ironbishop', 'The Iron Bishop', 'VR', 'hale', 'hale', { body: 'golem', c: '#7a6a5a', c2: '#f2c33a' }, 'Boss of Norwich Ruins'),
-    foe('marshhound', 'Hound of the Marsh', 'RR', 'kett', dogs, { body: 'hound', spikes: true, c: '#3a4a2a', c2: '#9aff5a' }, 'Boss of Chet and Waveney'),
-    foe('lanternman', 'The Lantern Man', 'RR', 'ilse', 'ilse', { body: 'human', head: 'hood', held: 'torch', c: '#2a3a3a', c2: '#ffb02a', build: 'thin' }, 'Boss of The Broads'),
-    foe('hollowreeve', 'The Hollow Reeve', 'RR', 'ilse', 'ilse', { body: 'human', head: 'skull', held: 'staff', c: '#4a3a2a', c2: '#c8743a', build: 'tall' }, 'Boss of Mid Norfolk'),
-    foe('blackshuck', 'Black Shuck', 'RR', 'kett', 'kett', { body: 'hound', spikes: true, c: '#1e1c22', c2: '#ff3a1a', size: 1.15 }, 'Boss of the North Coast'),
-    foe('warrenbeast', 'The Warren Beast', 'RR', 'kett', 'kett', { body: 'rat', c: '#6a5a4a', c2: '#9aff5a', size: 1.2 }, 'Boss of Breckland'),
-    foe('greenchildren', 'The Green Children of Woolpit', 'VR', 'ilse', 'sato', { body: 'human', head: 'hood', c: '#3a8a3a', c2: '#9aff5a', build: 'thin' }, 'Boss of High Suffolk'),
-    foe('fentiger', 'The Fen Tiger', 'RR', 'kett', 'kett', { body: 'beast', c: '#c8742a', c2: '#ffe14a' }, 'Boss of the Fens'),
-    foe('wildman', 'The Wild Man of Orford', 'RR', 'hale', 'kett', { body: 'brute', c: '#5a4a3a', c2: '#8fd0c8' }, 'Boss of the Suffolk Coast'),
-    foe('docksideking', 'The Dockside King', 'VR', 'sato', 'sato', { body: 'human', head: 'officer', held: 'wrench', c: '#2a3a5a', c2: '#f2c33a', build: 'stocky' }, 'Boss of Ipswich and Stour'),
-    foe('scrapking', 'The Scrap King', 'VR', 'sato', 'sato', { body: 'colossus', c: '#8a7a5a', c2: '#f2a020' }, 'Raid boss'),
-    foe('motherrust', 'Mother Rust', 'RR', 'ilse', 'ilse', { body: 'crawler', c: '#8a4a2a', c2: '#ffb02a' }, 'Raid boss'),
-    foe('warmonger', 'The Warmonger', 'RR', 'kett', 'kett', { body: 'tank', c: '#5a2a1a', c2: '#ff6a2a' }, 'Raid boss'),
-    foe('gauntlet', 'The Gauntlet', 'VR', 'hale', 'hale', { body: 'walker', c: '#2a2a2a', c2: '#ffe14a' }, 'Race-day raid boss'),
+    foe('ironbishop', 'The Iron Bishop', 'VR', 'hale', 'hale', { body: 'golem', c: '#7a6a5a', c2: '#f2c33a' }, 'Boss of Norwich Ruins', own('absorb', 8, 'Each turn, your Guard Survivors gain +1 attack and +1 health.', { t: 'turnBuff', guard: true, a: 1, h: 1 })),
+    foe('marshhound', 'Hound of the Marsh', 'RR', 'kett', dogs, { body: 'hound', spikes: true, c: '#3a4a2a', c2: '#9aff5a' }, 'Boss of Chet and Waveney', own('kills', 3, 'Your Mutants get +1 attack and +1 health.', { t: 'aura', type: 'Mutant', a: 1, h: 1 })),
+    foe('lanternman', 'The Lantern Man', 'RR', 'ilse', 'ilse', { body: 'human', head: 'hood', held: 'torch', c: '#2a3a3a', c2: '#ffb02a', build: 'thin' }, 'Boss of The Broads', own('strip', 3, 'Each turn, 1 damage to the weakest enemy Survivor.', { t: 'turnPing', n: 1 })),
+    foe('hollowreeve', 'The Hollow Reeve', 'RR', 'ilse', 'ilse', { body: 'human', head: 'skull', held: 'staff', c: '#4a3a2a', c2: '#c8743a', build: 'tall' }, 'Boss of Mid Norfolk', own('kills', 3, 'Each enemy Survivor wrecked gives you 1 extra Water next turn.', { t: 'killWater', n: 1 })),
+    foe('blackshuck', 'Black Shuck', 'RR', 'kett', 'kett', { body: 'hound', spikes: true, c: '#1e1c22', c2: '#ff3a1a', size: 1.15 }, 'Boss of the North Coast', own('dmgLeader', 8, 'Your Survivors deal +2 damage to damaged Survivors.', { t: 'hunt', a: 2 })),
+    foe('warrenbeast', 'The Warren Beast', 'RR', 'kett', 'kett', { body: 'rat', c: '#6a5a4a', c2: '#9aff5a', size: 1.2 }, 'Boss of Breckland', own('kills', 3, 'Each turn, a Scav Pup joins you if there is room.', { t: 'turnSummon', id: 'scavpup' })),
+    foe('greenchildren', 'The Green Children of Woolpit', 'VR', 'ilse', 'sato', { body: 'human', head: 'hood', c: '#3a8a3a', c2: '#9aff5a', build: 'thin' }, 'Boss of High Suffolk', own('strip', 3, 'Each turn, your leader heals 2.', { t: 'turnHeal', n: 2 })),
+    foe('fentiger', 'The Fen Tiger', 'RR', 'kett', 'kett', { body: 'beast', c: '#c8742a', c2: '#ffe14a' }, 'Boss of the Fens', own('kills', 4, 'Your Rush Survivors get +1 health.', { t: 'aura', rush: true, h: 1 })),
+    foe('wildman', 'The Wild Man of Orford', 'RR', 'hale', 'kett', { body: 'brute', c: '#5a4a3a', c2: '#8fd0c8' }, 'Boss of the Suffolk Coast', own('kills', 4, 'Your Survivors get +1 health.', { t: 'aura', h: 1 })),
+    foe('docksideking', 'The Dockside King', 'VR', 'sato', 'sato', { body: 'human', head: 'officer', held: 'wrench', c: '#2a3a5a', c2: '#f2c33a', build: 'stocky' }, 'Boss of Ipswich and Stour', own('machines', 5, 'Each turn, 1 extra Water.', { t: 'turnWater', n: 1 })),
+    foe('scrapking', 'The Scrap King', 'VR', 'sato', 'sato', { body: 'colossus', c: '#8a7a5a', c2: '#f2a020' }, 'Raid boss', own('machines', 4, 'Each turn, a Spark Turret joins you if there is room.', { t: 'turnSummon', id: 'spark' })),
+    foe('motherrust', 'Mother Rust', 'RR', 'ilse', 'ilse', { body: 'crawler', c: '#8a4a2a', c2: '#ffb02a' }, 'Raid boss', own('strip', 3, 'Stripping gives a random friendly Survivor +1 attack and +1 health.', { t: 'stripBuff', a: 1, h: 1 })),
+    foe('warmonger', 'The Warmonger', 'RR', 'kett', 'kett', { body: 'tank', c: '#5a2a1a', c2: '#ff6a2a' }, 'Raid boss', own('dmgLeader', 10, 'All your Survivors get +1 attack.', { t: 'aura', a: 1 })),
+    foe('gauntlet', 'The Gauntlet', 'VR', 'hale', 'hale', { body: 'walker', c: '#2a2a2a', c2: '#ffe14a' }, 'Race-day raid boss', own('absorb', 10, 'Each turn, gain 2 Armour. Your Guards get +1 attack.', { t: 'turnArmor', n: 2 }, { t: 'aura', guard: true, a: 1 })),
   ];
   foes.forEach(F => { if (typeof F.deck === 'string') F.deck = decks[F.deck]; });
 

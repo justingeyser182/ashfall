@@ -24,6 +24,9 @@ Opens the Ashfall duel in a sidebar panel. Your caps come from the Ashfall ledge
   Hold any card to lift it out as a 3D card: drag, move the mouse or tilt your phone and the foil and glare
   follow; tap to put it back. The CARD STYLES screen (Kit, or V on the title) shows every finish and mark.
 - **Saved decks**: decks are saved in the App, so they follow you between phones and computers.
+- **Today board**: the title screen shows what's waiting today: the raid and whether its duel is ready,
+  encounters on your routes, caches still buried, the bounty, the next region boss and its renown, today's
+  ledger line and the days to `race_day`. Tap a line to open it on the map.
 
 ## Gym drops
 
@@ -109,6 +112,11 @@ Each week (Monday to Sunday) brings:
   100 + 50 per tier caps and a Relic card (Legendary in tiers 3 and 4).
 - **Region milestones**: 10%, 25%, 50% and 100% of a region's places found pay 50, 100 (and a Rare card), 250
   (Relic) and 500 caps (Legendary).
+- **Recruits**: a region boss joins your leaders once beaten, and a raid boss after 3 wins over it (The
+  Gauntlet after one). Recruits play with their own deck (you can edit it) and their own goal and power, for
+  example Black Shuck: deal 8 damage to the rival leader, then your Survivors deal +2 damage to damaged
+  Survivors. The title screen pages through your leaders 4 at a time. As foes, bosses use the same power
+  once their goal is met.
 - Fights use your chosen leader and saved deck, your perks and Stims, and count toward card mastery. They don't
   pay the daily duel caps. Starting a boss or raid fight uses that day's try, even if you leave it.
 
