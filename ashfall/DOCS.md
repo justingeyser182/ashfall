@@ -18,6 +18,11 @@ Opens the Ashfall duel in a sidebar panel. Your caps come from the Ashfall ledge
 
 - **Card mastery**: every card you play in a duel gains 1 XP. Titles at 5, 15, 30 and 60 plays (Blooded,
   Veteran, Scarred, Legend of the Waste) are for show and never change a card's stats.
+- **Card finishes**: rarity sets a card's finish: scrap is matte, salvage riveted steel, rare shiny, relic
+  holo foil and legendary a prismatic holo with a gold frame. Mastery adds marks on top: Blooded scratches,
+  Veteran chevrons, Scarred burnt edges and a gold LEGEND ribbon. Mutated units glow green (irradiated).
+  Hold any card to lift it out as a 3D card: drag, move the mouse or tilt your phone and the foil and glare
+  follow; tap to put it back. The CARD STYLES screen (Kit, or V on the title) shows every finish and mark.
 - **Saved decks**: decks are saved in the App, so they follow you between phones and computers.
 
 ## Gym drops

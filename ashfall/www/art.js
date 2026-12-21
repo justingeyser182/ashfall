@@ -436,6 +436,100 @@ window.AshfallArt = (() => {
   const cap = s => s[0].toUpperCase() + s.slice(1);
 
   // A card face in a 200 x 280 frame, scaled to w. opt: { cost, dim, glow, back, mutated }
+
+  // ---- Card stature: a finish from rarity, marks from mastery, and the irradiated glow ------------------
+  // Finishes: matte (scrap), riveted (salvage), shiny (rare), holo (relic), prism (legendary).
+  const FINISH = { scrap: 'matte', salvage: 'riveted', rare: 'shiny', relic: 'holo', legendary: 'prism' };
+  const MASTERY_TITLES = ['', 'Blooded', 'Veteran', 'Scarred', 'Legend of the Waste'];
+  let masteryOf = () => 0; // set by the page: card id -> mastery level 0..4
+  function setMasteryLookup(fn) { masteryOf = fn; }
+  // The card outside its text box: foil never covers the rules text.
+  function foilClip(g) {
+    g.beginPath(); g.roundRect(0, 0, 200, 280, 14);
+    g.rect(16, 246, 168, -70); // text box, wound the other way so evenodd leaves it out
+    g.clip('evenodd');
+  }
+  function rainbow(g, x0, y0, x1, y1, shift, alpha) {
+    const gr = g.createLinearGradient(x0, y0, x1, y1), hues = 7;
+    for (let i = 0; i <= hues; i++) gr.addColorStop(i / hues, `hsla(${(i / hues * 360 + shift) % 360},100%,62%,${alpha})`);
+    return gr;
+  }
+  function drawFinish(g, d, opt) {
+    const finish = opt.finish || FINISH[d.rarity] || 'matte';
+    const t = opt.t ?? performance.now() / 1000, tilt = opt.tilt || { x: Math.sin(t * 0.7) * 0.5, y: Math.cos(t * 0.5) * 0.5 };
+    if (finish === 'riveted') {
+      g.strokeStyle = 'rgba(210,214,216,0.85)'; g.lineWidth = 2.5; g.beginPath(); g.roundRect(9, 9, 182, 262, 9); g.stroke();
+      for (const [x, y] of [[12, 12], [188, 12], [12, 268], [188, 268], [100, 268]]) {
+        inkFill(g, () => { g.beginPath(); g.arc(x, y, 4.5, 0, 7); }, '#c8ccce', 1.5);
+        g.fillStyle = 'rgba(255,255,255,0.8)'; g.beginPath(); g.arc(x - 1.3, y - 1.3, 1.4, 0, 7); g.fill();
+      }
+    }
+    if (finish === 'shiny' || finish === 'holo' || finish === 'prism') {
+      g.save(); foilClip(g);
+      if (finish !== 'shiny') {
+        // holo foil: a rainbow that slides with tilt and time, over fine diagonal foil lines
+        const sh = (tilt.x * 120 + tilt.y * 80 + t * 25) % 360;
+        g.globalCompositeOperation = 'overlay';
+        g.fillStyle = rainbow(g, 0, 0, 200, 280, sh, finish === 'prism' ? 0.85 : 0.7); g.fillRect(0, 0, 200, 280);
+        g.globalCompositeOperation = 'soft-light';
+        g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 1;
+        for (let i = -280; i < 200; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 280, 280); g.stroke(); }
+        g.globalCompositeOperation = 'source-over';
+      }
+      // the light sweep: a white band that crosses the card
+      const p = ((t * (finish === 'shiny' ? 0.45 : 0.3) + (tilt.x + 1) * 0.3) % 1.6) - 0.3, cx = p * 360 - 80;
+      const band = g.createLinearGradient(cx - 50, 0, cx + 50, 60);
+      band.addColorStop(0, 'rgba(255,255,255,0)'); band.addColorStop(0.5, `rgba(255,255,255,${finish === 'shiny' ? 0.55 : 0.4})`); band.addColorStop(1, 'rgba(255,255,255,0)');
+      g.globalCompositeOperation = 'lighter'; g.fillStyle = band; g.fillRect(0, 0, 200, 280);
+      g.restore();
+    }
+    if (finish === 'prism') {
+      // gold frame and twinkling sparks
+      const gold = g.createLinearGradient(0, 0, 200, 280);
+      gold.addColorStop(0, '#fff2a8'); gold.addColorStop(0.35, '#e0a020'); gold.addColorStop(0.65, '#fff6c8'); gold.addColorStop(1, '#b8780e');
+      g.strokeStyle = gold; g.lineWidth = 5; g.beginPath(); g.roundRect(3.5, 3.5, 193, 273, 12); g.stroke();
+      g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.roundRect(6.5, 6.5, 187, 267, 10); g.stroke();
+      for (let i = 0; i < 9; i++) {
+        const x = 14 + ((i * 73 + 31) % 172), y = 14 + ((i * 131 + 57) % 160), a = Math.max(0, Math.sin(t * 2.2 + i * 1.7));
+        if (a < 0.2) continue;
+        g.save(); g.translate(x, y); g.rotate(t * 0.5 + i); g.globalAlpha = a; g.fillStyle = '#fffbe6';
+        g.beginPath(); for (let k = 0; k < 8; k++) { const r = k % 2 ? 1.6 : 7 * a; g.lineTo(Math.cos(k * Math.PI / 4) * r, Math.sin(k * Math.PI / 4) * r); } g.fill();
+        g.restore();
+      }
+    }
+    // mastery marks, cumulative
+    const lv = opt.mastery ?? masteryOf(d.id);
+    if (lv >= 1) { // Blooded: claw scratches on the art
+      g.strokeStyle = 'rgba(150,20,14,0.85)'; g.lineWidth = 2.6; g.lineCap = 'round';
+      for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(150 + i * 7, 46); g.quadraticCurveTo(160 + i * 7, 62, 166 + i * 6, 80); g.stroke(); }
+    }
+    if (lv >= 2) { // Veteran: rank chevrons, one per level
+      for (let i = 0; i < Math.min(lv, 4); i++) {
+        inkFill(g, () => { g.beginPath(); const y = 48 + i * 9; g.moveTo(20, y); g.lineTo(28, y + 6); g.lineTo(36, y); g.lineTo(36, y + 4); g.lineTo(28, y + 10); g.lineTo(20, y + 4); g.closePath(); }, '#f2c33a', 1.5);
+      }
+    }
+    if (lv >= 3) { // Scarred: scorched edges
+      g.save(); g.beginPath(); g.roundRect(0, 0, 200, 280, 14); g.clip();
+      const burn = g.createRadialGradient(100, 140, 120, 100, 140, 175);
+      burn.addColorStop(0, 'rgba(30,14,4,0)'); burn.addColorStop(1, 'rgba(30,14,4,0.75)');
+      g.fillStyle = burn; g.fillRect(0, 0, 200, 280);
+      for (let i = 0; i < 6; i++) { const ex = Math.max(0, Math.sin(t * 3 + i * 2.1)); g.fillStyle = `rgba(255,${120 + i * 15},40,${0.6 * ex})`; g.beginPath(); g.arc(8 + (i * 37) % 184, i % 2 ? 6 : 274, 2.2, 0, 7); g.fill(); }
+      g.restore();
+    }
+    if (lv >= 4) { // Legend of the Waste: a gold ribbon
+      inkFill(g, () => { g.beginPath(); g.moveTo(8, 146); g.lineTo(112, 146); g.lineTo(104, 157); g.lineTo(112, 168); g.lineTo(8, 168); g.closePath(); }, '#f2c33a', 2.5);
+      outlinedText(g, 'LEGEND', 58, 158, 14, '#fff6c8', 'center', HEAD, INK, 3);
+    }
+    if (opt.glowing) { // irradiated: a green pulse and a scan line
+      const a = 0.35 + Math.sin(t * 4) * 0.2;
+      g.save(); g.shadowColor = '#8fe33a'; g.shadowBlur = 24; g.strokeStyle = `rgba(143,227,58,${a + 0.3})`; g.lineWidth = 4;
+      g.beginPath(); g.roundRect(2, 2, 196, 276, 13); g.stroke(); g.restore();
+      g.save(); g.beginPath(); g.roundRect(16, 38, 168, 132, 6); g.clip();
+      const sy = 38 + ((t * 60) % 150); g.fillStyle = `rgba(143,227,58,${a})`; g.fillRect(16, sy, 168, 3);
+      g.globalCompositeOperation = 'overlay'; g.fillStyle = `rgba(143,227,58,${a * 0.6})`; g.fillRect(16, 38, 168, 132);
+      g.restore();
+    }
+  }
   function drawCard(g, x, y, w, d, opt = {}) {
     const k = w / 200, small = w < 150;
     g.save(); g.translate(x, y); g.scale(k, k);
@@ -450,8 +544,7 @@ window.AshfallArt = (() => {
     const sky = g.createLinearGradient(0, 38, 0, 170); sky.addColorStop(0, F.sky[0]); sky.addColorStop(1, F.sky[1]);
     g.fillStyle = sky; g.fillRect(16, 38, 168, 132);
     g.fillStyle = 'rgba(40,20,10,0.35)'; g.beginPath(); g.moveTo(16, 150); g.lineTo(60, 138); g.lineTo(110, 146); g.lineTo(184, 134); g.lineTo(184, 170); g.lineTo(16, 170); g.fill();
-    const fig = figureCanvas(d.art, opt.mutated);
-    g.drawImage(fig, 30, 24, 140, 140);
+    if (!opt.noFigure) g.drawImage(figureCanvas(d.art, opt.mutated), 30, 24, 140, 140);
     g.restore();
     g.strokeStyle = INK; g.lineWidth = 4; g.beginPath(); g.roundRect(16, 38, 168, 132, 6); g.stroke();
     // name banner
@@ -493,6 +586,7 @@ window.AshfallArt = (() => {
       inkFill(g, () => shieldPath(g, 170, 256, 18), '#9aa0a2', 3);
       outlinedText(g, '+' + d.armor, 170, 258, 22, '#fff', 'center', HEAD, INK, 4);
     }
+    if (!opt.plain) drawFinish(g, d, opt);
     if (opt.dim) { g.fillStyle = 'rgba(20,12,8,0.45)'; g.beginPath(); g.roundRect(0, 0, 200, 280, 14); g.fill(); }
     g.restore();
   }
@@ -512,6 +606,6 @@ window.AshfallArt = (() => {
     else { g.strokeStyle = INK; g.lineWidth = 8; g.beginPath(); g.arc(100, 140, 26, 0, 7); g.stroke(); g.beginPath(); g.moveTo(100, 104); g.lineTo(100, 176); g.moveTo(64, 140); g.lineTo(136, 140); g.stroke(); }
   }
 
-  return { INK, HEAD, BODY, TYPE_COL, FACTION, shade, figureCanvas, paper, outlinedText, burstPath, dropPath, shieldPath,
+  return { FINISH, MASTERY_TITLES, setMasteryLookup, drawFinish, INK, HEAD, BODY, TYPE_COL, FACTION, shade, figureCanvas, paper, outlinedText, burstPath, dropPath, shieldPath,
     inkFill, wrap, hatchRect, drawCard, statBadges, KW_TXT, keywordsOf, cap };
 })();

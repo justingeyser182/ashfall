@@ -17,7 +17,16 @@
     padding: 12px; box-sizing: border-box; background: rgba(15, 8, 4, 0.82); z-index: 5; flex-direction: row;
     touch-action: none; -webkit-touch-callout: none; }
   #zoom.open { display: flex; }
-  #zoom canvas { margin: 0; flex: none; }
+  #zoom canvas { margin: 0; flex: none; display: block; }
+  #zoom .stage { perspective: 900px; flex: none; }
+  #zoom .card3d { position: relative; transform-style: preserve-3d; border-radius: 7%;
+    transform: rotateY(var(--ry, 0deg)) rotateX(var(--rx, 0deg)); transition: transform 0.07s linear;
+    box-shadow: calc(var(--sx, 0) * -18px) calc(18px + var(--sy, 0) * -12px) 34px rgba(0,0,0,0.6); }
+  #zoom .pop { position: absolute; left: 0; top: 0; transform: translateZ(46px); pointer-events: none;
+    filter: drop-shadow(0 10px 8px rgba(0,0,0,0.55)); }
+  #zoom .glare { position: absolute; inset: 0; border-radius: 7%; pointer-events: none; transform: translateZ(2px);
+    background: radial-gradient(circle at var(--gx, 50%) var(--gy, 30%), rgba(255,255,255,0.5), rgba(255,255,255,0) 55%);
+    mix-blend-mode: overlay; }
   #zoom .notes { background: #efe3c6; border: 3px solid #1a120c; border-radius: 10px; padding: 10px 14px;
     font: bold 16px/1.4 "Trebuchet MS", Arial, sans-serif; color: #1a120c; max-width: 360px; max-height: 80vh; overflow: auto; }
   #zoom .notes p { margin: 0 0 8px; }
@@ -29,7 +38,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="zoom"><canvas></canvas><div class="side"><div class="notes"></div><div class="close">Tap anywhere to close</div></div></div>
+<div id="zoom"><div class="stage"><div class="card3d"><canvas class="base"></canvas><canvas class="pop"></canvas><div class="glare"></div></div></div><div class="side"><div class="notes"></div><div class="close">Tap anywhere to close</div></div></div>
 <script src="config.js"></script>
 <script src="cards.js"></script>
 <script src="engine.js"></script>
@@ -198,6 +207,7 @@ function buyPack(pack) {
   return liveDo('api/pack', { pack }, r => { live.opened = { cards: r.cards, t: 0, parts: r.scrap_parts, pack }; sfx.power(); });
 }
 function mastery(id) { return (live.on && live.st.mastery && live.st.mastery[id]) || null; }
+A.setMasteryLookup(id => (mastery(id) || {}).level || 0);
 function kitLine() { // what your skills and Stims bring to the next duel
   if (!live.on) return '';
   const m = live.st.mods || {}, out = [];
@@ -727,6 +737,7 @@ function zoomFromHit(h) {
   return d ? cardZoom(d, opt, extra) : null;
 }
 function cardZoom(d, opt = {}, extra = []) {
+  if (opt.mutated) opt = { ...opt, glowing: true }; // mutated units are irradiated
   const notes = (d.k === 'S' ? A.keywordsOf(d).map(k => A.KW_TXT[k]) : []).concat(extra);
   if (d.k === 'S') notes.push(`${d.type}: +1 damage when attacking ${E.BEATS[d.type]}.`);
   if (d.mut && !opt.mutated) notes.push(`Next form: ${d.mut.name}, ${d.mut.atk} attack, ${d.mut.hp} health.`);
@@ -755,10 +766,32 @@ function holdTarget(x, y) {
     const n = live.opened.cards.length, i = live.opened.cards.findIndex((c, j) => live.opened.t > revealGap(n) * j && inside(openRect(j, n), x, y));
     return i >= 0 ? cardZoom(D.byId[live.opened.cards[i].id]) : null;
   }
+  if (scene === 'styles') return styleTarget(x, y);
   if (scene === 'title') { const i = D.leaders.findIndex((L, j) => inside(TITLE_CARD(j), x, y)); return i >= 0 ? { leader: D.leaders[i], notes: ['Goal: ' + D.leaders[i].goalTxt(tune[D.leaders[i].goalKey]), 'Power: ' + D.leaders[i].powerTxt] } : null; }
   return null;
 }
-const zoomEl = document.getElementById('zoom'), zoomCanvas = zoomEl.querySelector('canvas'), zoomNotes = zoomEl.querySelector('.notes');
+const zoomEl = document.getElementById('zoom'), zoomCanvas = zoomEl.querySelector('.base'), zoomNotes = zoomEl.querySelector('.notes');
+const zoomPop = zoomEl.querySelector('.pop'), zoomCard = zoomEl.querySelector('.card3d');
+// The 3D card: tilt follows the finger, the mouse or the phone; with no input it sways by itself.
+const zoomTilt = { x: 0, y: 0, input: -10, z: null, w: 0, h: 0, raf: 0 };
+function setTilt(x, y) { zoomTilt.x = Math.max(-1, Math.min(1, x)); zoomTilt.y = Math.max(-1, Math.min(1, y)); zoomTilt.input = performance.now() / 1000; }
+zoomEl.addEventListener('pointermove', e => { const r = zoomCard.getBoundingClientRect(); setTilt((e.clientX - r.left) / r.width * 2 - 1, (e.clientY - r.top) / r.height * 2 - 1); });
+addEventListener('deviceorientation', e => { if (zoomOpen() && e.gamma != null) setTilt(e.gamma / 30, (e.beta - 45) / 30); });
+function zoomFrame() {
+  if (!zoomOpen()) { zoomTilt.raf = 0; return; }
+  const t = performance.now() / 1000, idle = t - zoomTilt.input > 2.5;
+  const tx = idle ? Math.sin(t * 0.9) * 0.55 : zoomTilt.x, ty = idle ? Math.cos(t * 0.7) * 0.4 : zoomTilt.y;
+  zoomCard.style.setProperty('--ry', (tx * 16).toFixed(2) + 'deg'); zoomCard.style.setProperty('--rx', (-ty * 14).toFixed(2) + 'deg');
+  zoomCard.style.setProperty('--sx', tx.toFixed(3)); zoomCard.style.setProperty('--sy', ty.toFixed(3));
+  zoomCard.style.setProperty('--gx', (50 + tx * 45).toFixed(1) + '%'); zoomCard.style.setProperty('--gy', (35 + ty * 45).toFixed(1) + '%');
+  const z = zoomTilt.z;
+  if (z && !z.leader) {
+    const g = zoomCanvas.getContext('2d'), r = devicePixelRatio || 1;
+    g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, zoomTilt.w, zoomTilt.h);
+    A.drawCard(g, 0, 0, zoomTilt.w, z.d, { ...z.opt, tilt: { x: tx, y: ty }, t, noFigure: !!z.d.art });
+  }
+  zoomTilt.raf = requestAnimationFrame(zoomFrame);
+}
 const zoomOpen = () => zoomEl.classList.contains('open');
 function openZoom(z) {
   const portrait = innerHeight > innerWidth, notesW = z.notes.length ? Math.min(360, innerWidth * 0.4) : 0;
@@ -766,10 +799,13 @@ function openZoom(z) {
   let w = portrait ? Math.min(innerWidth * 0.9, innerHeight * 0.62 / 1.4) : Math.min((innerWidth - notesW - 48) * 0.95, (innerHeight - 40) / 1.4);
   if (z.leader) w = Math.min(w * 1.1, portrait ? innerWidth * 0.9 : innerHeight - 40);
   const h = z.leader ? w : w * 1.4, r = devicePixelRatio || 1;
-  zoomCanvas.width = Math.round(w * r); zoomCanvas.height = Math.round(h * r);
-  zoomCanvas.style.width = Math.round(w) + 'px'; zoomCanvas.style.height = Math.round(h) + 'px';
+  for (const c of [zoomCanvas, zoomPop]) { c.width = Math.round(w * r); c.height = Math.round(h * r); c.style.width = Math.round(w) + 'px'; c.style.height = Math.round(h) + 'px'; }
   const g = zoomCanvas.getContext('2d');
   g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  const pg = zoomPop.getContext('2d'); pg.setTransform(r, 0, 0, r, 0, 0); pg.clearRect(0, 0, w, h);
+  Object.assign(zoomTilt, { z, w, h });
+  // the figure on its own raised layer: it stands out of the card as it tilts
+  if (!z.leader && z.d.art) { const k = w / 200; pg.drawImage(A.figureCanvas(z.d.art, z.opt && z.opt.mutated), 30 * k, 24 * k, 140 * k, 140 * k); }
   if (z.leader) {
     A.inkFill(g, () => { g.beginPath(); g.roundRect(3, 3, w - 6, h - 6, 16); }, A.FACTION[z.leader.f].c, 4);
     g.drawImage(A.figureCanvas(z.leader.art, false), w * 0.08, h * 0.12, w * 0.84, w * 0.84);
@@ -778,9 +814,16 @@ function openZoom(z) {
   zoomNotes.style.display = z.notes.length ? '' : 'none';
   zoomNotes.replaceChildren(...z.notes.map(n => Object.assign(document.createElement('p'), { textContent: n })));
   zoomEl.classList.add('open'); sfx.click();
+  if (!zoomTilt.raf) zoomTilt.raf = requestAnimationFrame(zoomFrame);
 }
 function closeZoom() { zoomEl.classList.remove('open'); }
-zoomEl.addEventListener('pointerup', () => { if (!zoomEl.dataset.fresh) closeZoom(); }); // the window handler clears 'fresh' after
+let zoomDown = null;
+zoomEl.addEventListener('pointerdown', e => { zoomDown = { x: e.clientX, y: e.clientY }; });
+zoomEl.addEventListener('pointerup', e => { // a tap closes; a drag that tilts the card does not
+  const tap = !zoomDown || Math.hypot(e.clientX - zoomDown.x, e.clientY - zoomDown.y) < 12;
+  zoomDown = null;
+  if (!zoomEl.dataset.fresh && tap) closeZoom();
+}); // the window handler clears 'fresh' after
 zoomEl.addEventListener('contextmenu', e => e.preventDefault());
 function drawFloats() {
   const g = ctx;
@@ -995,7 +1038,7 @@ function drawShop() {
 
 // ---- Kit (App only): the skill tree, Stims and trophies ---------------------------------------------
 const BRANCHES = [['endurance', 'ENDURANCE', '#3aa040'], ['strength', 'STRENGTH', '#d9682b'], ['recovery', 'RECOVERY', '#3a7ac8']];
-const KIT_BTN = { back: { x: 40, y: 640, w: 150, h: 52 }, respec: { x: 330, y: 572, w: 290, h: 50 } };
+const KIT_BTN = { back: { x: 40, y: 640, w: 150, h: 52 }, respec: { x: 330, y: 572, w: 290, h: 50 }, styles: { x: 630, y: 572, w: 286, h: 50 } };
 const STIM_INFO = { power: 'First Survivor you play: +2 attack', speed: 'First Survivor you play gains Rush', endurance: 'Your leader: +5 max HP' };
 const WHERE_TAG = { duel: 'DUEL', app: 'IN THE APP', map: 'MAP', maplater: 'MAP: COMING LATER', earnings: 'EARNINGS TASK' };
 const whereTag = n => n.where === 'map' && !['scouts_eye', 'pathfinder'].includes(n.id) ? WHERE_TAG.maplater : WHERE_TAG[n.where];
@@ -1018,6 +1061,7 @@ const stimRow = (k, i) => ({ x: 950, y: 150 + i * 84, w: 310, h: 76 });
 const stimBtn = (k, i) => { const r = stimRow(k, i); return { x: r.x + r.w - 86, y: r.y + 20, w: 76, h: 38 }; };
 function kitTap(x, y) {
   if (inside(KIT_BTN.back, x, y)) { scene = 'title'; return; }
+  if (inside(KIT_BTN.styles, x, y)) { goStyles(); return; }
   if (inside(KIT_BTN.respec, x, y)) {
     if (kitState.pick !== 'respec') { kitState.pick = 'respec'; sfx.click(); return; }
     kitState.pick = null; liveDo('api/respec', {}, () => sfx.coin()); return;
@@ -1074,6 +1118,7 @@ function drawKit() {
   if (live.msg || live.busy) A.outlinedText(ctx, live.busy ? 'Saving...' : live.msg, 640, 666, 17, '#ffe14a', 'center', FONT, A.INK, 4);
   else A.outlinedText(ctx, 'Points come from your training, written by Home Assistant each evening. Tap a skill twice to unlock it.', 640, 666, 14, '#fff3dc', 'center', FONT, A.INK, 3);
   button(KIT_BTN.back, 'BACK', '#6a5a4a', true, false, 22);
+  button(KIT_BTN.styles, 'CARD STYLES', '#a04ad9', true, false, 18);
   A.outlinedText(ctx, 'Esc: back', 640, 700, 14, '#fff3dc', 'center', FONT, A.INK, 3);
 }
 
@@ -1336,6 +1381,47 @@ function drawMapSide() {
   if (wl.msg) A.outlinedText(g, wl.msg, 540, 664, 15, '#ffe14a', 'center', FONT, A.INK, 4);
 }
 
+// ---- Card stature gallery: every finish and mastery mark on one card ----------------------------
+const STYLE_CARD = 'wreckmaw';
+const STYLE_ROW1 = [['matte', 'SCRAP', 'Matte'], ['riveted', 'SALVAGE', 'Riveted steel'], ['shiny', 'RARE', 'Shiny'], ['holo', 'RELIC', 'Holo foil'], ['prism', 'LEGENDARY', 'Prismatic holo']];
+const STYLE_ROW2 = [0, 1, 2, 3, 4];
+const styleR1 = i => ({ x: 40 + i * 176, y: 92, w: 150, h: 210 });
+const styleR2 = i => ({ x: 40 + i * 176, y: 400, w: 150, h: 210 });
+const STYLE_GLOW = { x: 924, y: 400, w: 150, h: 210 };
+const STYLE_BACK = { x: 1110, y: 640, w: 150, h: 52 };
+function styleCard() { return D.byId[STYLE_CARD] || D.cards.find(c => c.k === 'S'); }
+function goStyles() { scene = 'styles'; }
+function styleTarget(x, y) {
+  const d = styleCard();
+  for (let i = 0; i < STYLE_ROW1.length; i++) if (inside(styleR1(i), x, y)) return cardZoom(d, { finish: STYLE_ROW1[i][0], mastery: 0 }, [`${STYLE_ROW1[i][1]} cards: ${STYLE_ROW1[i][2]}.`]);
+  for (let i = 0; i < STYLE_ROW2.length; i++) if (inside(styleR2(i), x, y)) return cardZoom(d, { finish: 'matte', mastery: i }, [i ? `Mastery ${i}: ${A.MASTERY_TITLES[i]}.` : 'No mastery yet.']);
+  if (inside(STYLE_GLOW, x, y)) return cardZoom(d, { finish: 'holo', mastery: 0, glowing: true }, ['Irradiated: event and boss cards glow.']);
+  return null;
+}
+function drawStyles() {
+  ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+  const d = styleCard(), t = performance.now() / 1000;
+  A.outlinedText(ctx, 'CARD STATURE', 470, 44, 40, '#fff3dc', 'center', FONT, A.INK, 7);
+  A.outlinedText(ctx, 'RARITY SETS THE FINISH', 470, 78, 16, '#ffe14a', 'center', FONT, A.INK, 3);
+  STYLE_ROW1.forEach(([f, r, n], i) => {
+    const R = styleR1(i); A.drawCard(ctx, R.x, R.y, R.w, d, { finish: f, mastery: 0, t });
+    A.outlinedText(ctx, r, R.x + R.w / 2, R.y + R.h + 16, 16, RARITY_COL[r.toLowerCase()], 'center', FONT, A.INK, 4);
+    A.outlinedText(ctx, n, R.x + R.w / 2, R.y + R.h + 36, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  });
+  A.outlinedText(ctx, 'PLAYING A CARD EARNS ITS MARKS', 470, 384, 16, '#ffe14a', 'center', FONT, A.INK, 3);
+  STYLE_ROW2.forEach((lv, i) => {
+    const R = styleR2(i); A.drawCard(ctx, R.x, R.y, R.w, d, { finish: 'matte', mastery: lv, t });
+    A.outlinedText(ctx, lv ? A.MASTERY_TITLES[lv].toUpperCase() : 'NEW', R.x + R.w / 2, R.y + R.h + 16, 15, '#fff3dc', 'center', FONT, A.INK, 4);
+    A.outlinedText(ctx, lv ? `${[0, 5, 15, 30, 60][lv]} plays` : '0 plays', R.x + R.w / 2, R.y + R.h + 34, 12, '#cfc3ad', 'center', FONT, A.INK, 3);
+  });
+  A.drawCard(ctx, STYLE_GLOW.x, STYLE_GLOW.y, STYLE_GLOW.w, d, { finish: 'holo', mastery: 0, glowing: true, t });
+  A.outlinedText(ctx, 'IRRADIATED', STYLE_GLOW.x + 75, STYLE_GLOW.y + 226, 15, '#8fe33a', 'center', FONT, A.INK, 4);
+  A.outlinedText(ctx, 'event and boss cards', STYLE_GLOW.x + 75, STYLE_GLOW.y + 244, 12, '#cfc3ad', 'center', FONT, A.INK, 3);
+  A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(924, 92, 336, 290, 12); }, '#efe3c6', 4);
+  ['HOLD ANY CARD', 'It lifts out as a 3D card: drag,', 'move the mouse or tilt your phone,', 'and the foil and glare follow.', '', 'Every card in the game wears', 'its rarity\'s finish and the marks', 'of the duels it has fought.'].forEach((l, i) => body(l, 942, 122 + i * 30, i ? 15 : 18, A.INK));
+  button(STYLE_BACK, 'BACK', '#6a5a4a', true, false, 22);
+}
+
 // ---- Scene table ---------------------------------------------------------------------------------
 const scenes = {
   figures: {
@@ -1371,6 +1457,7 @@ const scenes = {
       else if (pressed('KeyS') && live.on) goShop();
       else if (pressed('KeyK') && live.on) goKit();
       else if (pressed('KeyW')) goMap();
+      else if (pressed('KeyV')) goStyles();
       else if (pressed('Enter') || pressed('Space')) startMulligan();
     },
     draw() {
@@ -1387,8 +1474,8 @@ const scenes = {
         capsBadge();
         const kl = kitLine();
         if (kl) A.outlinedText(ctx, kl, 640, 578, 15, '#8fe33a', 'center', FONT, A.INK, 3);
-        A.outlinedText(ctx, 'Enter: fight  D: deck  S: shop  K: kit  W: map', 1170, 676, 12, '#fff3dc', 'center', FONT, A.INK, 3);
-      } else A.outlinedText(ctx, 'Enter: fight   D: deck   Arrows: leader', 1070, 632, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+        A.outlinedText(ctx, 'D: deck  S: shop  K: kit  W: map  V: styles', 1170, 676, 12, '#fff3dc', 'center', FONT, A.INK, 3);
+      } else A.outlinedText(ctx, 'Enter: fight  D: deck  W: map  V: card styles', 1070, 632, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[0], 640, 686, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[1], 640, 706, 14, '#fff3dc', 'center', FONT, A.INK, 3);
     },
@@ -1468,6 +1555,14 @@ const scenes = {
       if (pressed('Minus') || pressed('NumpadSubtract')) mapZoom(1 / 1.6);
     },
     draw() { drawMap(); },
+  },
+  styles: {
+    update() {
+      for (const m of mouse.q) if (m.t === 'up' && !m.moved && inside(STYLE_BACK, m.x, m.y)) scene = 'title';
+      mouse.q.length = 0;
+      if (pressed('Escape')) scene = 'title';
+    },
+    draw() { drawStyles(); },
   },
   kit: {
     update() {
