@@ -1,0 +1,172 @@
+# The one-shot's small check (check-run/1).
+# Written by one-shot-check.sh --record: the results are /prototype's reading of
+# evidence/self-check.tsv; never edited by hand.
+kind: check-run/1
+engine: web
+browser: "HeadlessChrome/158.0.0.0"
+time: "2026-12-21 16:46:53"
+checks:
+  - id: boots
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: shot
+    result: pass
+    evidence:
+      - "evidence/play.png"
+  - id: outlines
+    result: pass
+    evidence:
+      - "evidence/figures.png"
+  - id: brief-words
+    result: pass
+    evidence:
+      - "evidence/brief-words.tsv"
+  - id: emoji
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: nearest-game
+    result: pass
+    evidence:
+      - "evidence/nearest-game.txt"
+brief_checklist:
+  - id: L1
+    result: pass
+    evidence: "evidence/play.png"
+    item: "Look: comic-book cel shading in the Borderlands way: thick uneven black ink outlines on every figure and card frame, flat colour fills with one hard-edged shadow tone, hand-hatched ink lines in the shadows, grungy paper texture. Palette: rust orange and sand for Rust Raiders, teal steel and off-white for Vault Remnant, sickly glow green for Mutant marks and Irradiated, black ink and warm dust brown for the table, hot red for damage. Signature detail: big chunky comic damage numbers with ink outlines and a starburst behind them when a hit lands. Every figure drawn, no emoji, no plain circles."
+  - id: L2
+    result: pass
+    evidence: "evidence/figures.png"
+    item: "References: Borderlands (the look only: cel shading, ink outlines, hatching, comic damage numbers). The plan's own combat rules for everything else."
+  - id: L3
+    result: pass
+    evidence: "evidence/midgame.png"
+    item: "View: 2D · Camera: static, the table seen from your seat, your side at the bottom."
+  - id: F1
+    result: pass
+    evidence: "engine.js:44"
+    item: "Full duel rules: coin flip, 3 vs 4 cards and the Spare Canteen, mulligan, Water 1 to 8, board of 5, hand of 8, fatigue"
+  - id: F2
+    result: pass
+    evidence: "engine.js:253"
+    item: "Strip for parts once per turn: discard a card for +1 Water next turn, allowed above 8"
+  - id: F3
+    result: pass
+    evidence: "engine.js:281"
+    item: "Attacking: readiness, Rush (Survivors only), Guard first, melee return fire, leaders don't hit back"
+  - id: F4
+    result: pass
+    evidence: "evidence/targeting.png"
+    item: "Type triangle (Flesh beats Mutant, Mutant beats Machine, Machine beats Flesh), +1 shown on the targeting arrow"
+  - id: F5
+    result: pass
+    evidence: "evidence/midgame.png"
+    item: "Mutation: a Survivor that survives one rival turn mutates, with a visible marker; keeps its damage"
+  - id: F6
+    result: pass
+    evidence: "engine.js:307"
+    item: "Leader Gear: weapon and armour slots, durability, armour soaks damage"
+  - id: F7
+    result: pass
+    evidence: "evidence/figures.png"
+    item: "Four leaders with match goals and powers: Warlord Kett, Scrapmother Ilse (Rust Raiders), Overseer Hale, Engineer Sato (Vault Remnant)"
+  - id: F8
+    result: pass
+    evidence: "cards.js:133"
+    item: "Two factions of about 24 cards (around 48 total) and a ready-made 20-card deck per leader"
+  - id: F9
+    result: pass
+    evidence: "index.html:812"
+    item: "Deck builder: swap cards in and out of a 20-card deck, at most 2 copies of a card"
+  - id: F10
+    result: pass
+    evidence: "engine.js:377"
+    item: "AI opponent: greedy action-by-action with a small beam, one shared board-evaluation function"
+  - id: F11
+    result: pass
+    evidence: "evidence/zoom.png"
+    item: "Telegraphed intent on AI Survivors; cards resolve one at a time; hold any card to read it large"
+  - id: S1
+    result: pass
+    evidence: "engine.js:286"
+    item: "Combat rules (Hearthstone-style core) · in the slice"
+  - id: S2
+    result: pass
+    evidence: "evidence/midgame.png"
+    item: "Mutation in a duel · in the slice"
+  - id: S3
+    result: pass
+    evidence: "evidence/midgame.png"
+    item: "Strip for parts · in the slice"
+  - id: S4
+    result: pass
+    evidence: "evidence/midgame.png"
+    item: "Leaders with goals and powers · in the slice"
+  - id: S5
+    result: pass
+    evidence: "engine.js:307"
+    item: "Gear (melee weapons and armour) · in the slice"
+  - id: S6
+    result: pass
+    evidence: "index.html:812"
+    item: "Deck builder · in the slice"
+  - id: S7
+    result: pass
+    evidence: "engine.js:377"
+    item: "AI opponent · in the slice"
+  - id: M1
+    result: pass
+    evidence: "index.html:180"
+    item: "The coin flips and says who goes first."
+  - id: M2
+    result: pass
+    evidence: "index.html:180"
+    item: "You see your opening hand and may swap any cards once."
+  - id: M3
+    result: pass
+    evidence: "index.html:260"
+    item: "Turn 1 gives 1 Water: you play a 1-cost Survivor and it lands with an ink splash."
+  - id: M4
+    result: pass
+    evidence: "evidence/midgame.png"
+    item: "The AI plays one; its Survivors show their intended target with a dashed arrow."
+  - id: M5
+    result: not_run
+    mark: not assessed
+    why: "Drag to the Scrap bin is built (dropCard) but no shot shows a drag; clicking STRIP is shown"
+    evidence: "index.html:384"
+    item: "Turn 2 a card in your hand is useless, so you drag it to Scrap for +1 Water next turn."
+  - id: M6
+    result: pass
+    evidence: "evidence/targeting.png"
+    item: "On turn 3 your Survivor that lived through the AI's turn mutates: green ink, a new form, bigger numbers."
+  - id: M7
+    result: not_run
+    mark: not assessed
+    why: "A feeling: your play is the test"
+    item: "That is the hook paying off."
+  - id: C1
+    result: pass
+    evidence: "engine.js:353"
+    item: "The AI plays to win from turn 1: it trades well, uses the type triangle and respects Guard."
+  - id: C2
+    result: not_run
+    mark: not assessed
+    why: "Difficulty by turn 4 or 5 needs a person's play"
+    item: "Real trouble by turn 4 or 5, when its board threatens your leader."
+  - id: C3
+    result: pass
+    evidence: "index.html:994"
+    item: "A loss ends the duel; Rematch starts a new one at once."
+  - id: C4
+    result: not_run
+    mark: not assessed
+    why: "Whether reaching the goal turns the duel needs play"
+    item: "Your leader goal is the swing: reaching it turns the duel."
+measures:
+  - id: step-time
+    value: 3.400
+    unit: ms
+    by: browser
+    detail: "mean 0.020 ms, slowest 3.400 ms, 500 steps"

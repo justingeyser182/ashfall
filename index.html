@@ -1,0 +1,1054 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Is a five-minute Ashfall duel fun on its own, with no training rewards attached? -->
+<!-- Date: 2026-12-21 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ashfall Duel</title>
+<meta name="claude:search" content="A wasteland card duel against an AI rival, drawn in a comic-book cel-shaded style with thick ink outlines. Pick one of four leaders, play Survivors that mutate mid-fight, strip cards for Water and chase your leader's goal to unlock its power. A collectible card game prototype with a deck builder.">
+<style>
+  html, body { margin: 0; height: 100%; background: #1a120c; overflow: hidden; user-select: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script src="config.js"></script>
+<script src="cards.js"></script>
+<script src="engine.js"></script>
+<script src="art.js"></script>
+<script>
+'use strict';
+// Ashfall Duel: the screens, input, animation and table. Rules live in engine.js, art in art.js,
+// cards in cards.js, every tuning value in config.js.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
+const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
+const W = 1280, H = 720;        // logical size
+const PIXEL = false;
+const E = window.AshfallEngine, A = window.AshfallArt, D = window.ASHFALL_DATA;
+const FONT = A.HEAD;
+const TITLE = 'Ashfall Duel';
+const CONTROLS = ['Mouse: click a card, then PLAY or STRIP; click your Survivor, then a target',
+  'Hold any card to read it large   Space: end turn   F: fast rival   M: mute   P: pause',
+  'Keys: 1-8 pick a card, Enter play, S strip, A attacker, W weapon, Arrows aim'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = []; // window.game.events: anything the game wants a run to see
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let viewScale = 1;
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  const r = k * (devicePixelRatio || 1); viewScale = k;
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = true;
+}
+addEventListener('resize', fit); fit();
+function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
+function text(s, x, y, size, c, align = 'center') {
+  ctx.fillStyle = c; ctx.font = `${size}px ${FONT}`; ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+const ink = (s, x, y, size, c, align = 'center', lw) => A.outlinedText(ctx, s, x, y, size, c, align, FONT, A.INK, lw);
+const body = (s, x, y, size, c, align = 'left') => { ctx.fillStyle = c; ctx.font = `bold ${size}px ${A.BODY}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y); };
+
+// ---- Input: keys by position (event.code), OS key repeat ignored ------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('blur', () => down.clear());
+// Mouse: clicks, drags and holds are queued and handled on the fixed step.
+const mouse = { x: 0, y: 0, down: false, dx: 0, dy: 0, held: 0, moved: false, zoom: null, press: null, q: [] };
+function toLogical(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+canvas.addEventListener('pointermove', e => {
+  const p = toLogical(e); mouse.x = p.x; mouse.y = p.y;
+  if (mouse.down && Math.hypot(p.x - mouse.dx, p.y - mouse.dy) > 12) mouse.moved = true;
+});
+canvas.addEventListener('pointerdown', e => {
+  startAudio(); if (e.button === 2) return;
+  const p = toLogical(e); Object.assign(mouse, { x: p.x, y: p.y, down: true, dx: p.x, dy: p.y, held: 0, moved: false, zoom: null });
+  mouse.q.push({ t: 'down', x: p.x, y: p.y });
+});
+addEventListener('pointerup', e => {
+  if (e.button === 2 || !mouse.down) return;
+  mouse.down = false; mouse.q.push({ t: 'up', x: mouse.x, y: mouse.y, moved: mouse.moved, zoomed: !!mouse.zoom }); mouse.zoom = null;
+});
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = toLogical(e); mouse.q.push({ t: 'right', x: p.x, y: p.y }); });
+const inside = (r, x, y) => r && x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h;
+
+// ---- Audio: started on first input, mute on M --------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'square', vol = 0.3, delay = 0, slide = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+let noiseBuf = null;
+function noise(dur, vol, cutoff, delay = 0) {
+  if (!audio || muted) return;
+  const ac = audio.ac;
+  if (!noiseBuf) { noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noiseBuf.getChannelData(0); let s = 99; for (let i = 0; i < d.length; i++) { s = (s * 16807) % 2147483647; d[i] = s / 1073741823.5 - 1; } }
+  const t = ac.currentTime + delay, src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = noiseBuf; f.type = 'lowpass'; f.frequency.value = cutoff;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f).connect(g).connect(audio.out); src.start(t); src.stop(t + dur);
+}
+const sfx = {
+  play: () => { tone(160, 0.14, 'triangle', 0.35); noise(0.08, 0.2, 900); },
+  hit: n => { noise(0.16, 0.4, 1400); tone(110 - Math.min(n, 8) * 6, 0.16, 'square', 0.2); },
+  death: () => { noise(0.35, 0.35, 500); tone(70, 0.35, 'sawtooth', 0.15, 0, -30); },
+  mutate: () => { tone(180, 0.45, 'sawtooth', 0.14, 0, 260); tone(270, 0.45, 'sine', 0.16, 0.05, 300); },
+  strip: () => { tone(700, 0.05, 'square', 0.12); noise(0.14, 0.25, 3500, 0.03); },
+  armor: () => { tone(440, 0.1, 'triangle', 0.2); tone(660, 0.12, 'triangle', 0.15, 0.06); },
+  power: () => [392, 523, 659, 784].forEach((f, i) => tone(f, 0.22, 'square', 0.16, i * 0.09)),
+  turn: () => tone(330, 0.12, 'triangle', 0.2),
+  swing: () => noise(0.12, 0.18, 2500),
+  click: () => tone(520, 0.04, 'square', 0.1),
+  nope: () => tone(120, 0.12, 'square', 0.15),
+  win: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.3, 'square', 0.18, i * 0.13)),
+  lose: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.35, 'sawtooth', 0.15, i * 0.16)),
+  coin: () => [900, 1200].forEach((f, i) => tone(f, 0.08, 'sine', 0.2, i * 0.07)),
+};
+
+// ---- Decks: saved per leader in this browser ----------------------------------------------
+const YOU = 0, AI = 1;
+let chosenLeader = 'kett';
+function loadDecks() { try { return JSON.parse(localStorage.getItem('ashfall.decks') || '{}'); } catch (e) { return {}; } }
+function saveDecks(d) { try { localStorage.setItem('ashfall.decks', JSON.stringify(d)); } catch (e) { /* private mode */ } }
+let savedDecks = loadDecks();
+function validDeck(leader, deck) {
+  const f = D.leaderById[leader].f, counts = {};
+  if (!Array.isArray(deck) || deck.length !== tune.deck_size) return false;
+  for (const id of deck) { const c = D.byId[id]; if (!c || c.f !== f) return false; counts[id] = (counts[id] || 0) + 1; if (counts[id] > tune.max_copies) return false; }
+  return true;
+}
+function deckFor(leader) { const d = savedDecks[leader]; return validDeck(leader, d) ? d.slice() : D.decks[leader].slice(); }
+
+// ---- Scenes ---------------------------------------------------------------------------
+let scene, state;
+function newDuelState(leader) {
+  const R = E.rulesFromConfig(CONFIG);
+  const rivals = D.leaders.filter(l => l.f !== D.leaderById[leader].f);
+  const rival = rivals[Math.floor(rng() * rivals.length)].id;
+  const S = E.newDuel(R, { leader, deck: deckFor(leader) }, { leader: rival, deck: D.decks[rival].slice() }, Math.floor(rng() * 2147483647));
+  return {
+    t: 0, S, gained: '', score: 0,
+    queue: [], cur: null, curT: 0, curDur: 0,
+    floats: [], puffs: [], ghosts: new Map(), disp: new Map(), lunge: null, splash: null, banner: null, shake: 0,
+    sel: null, targets: null, tidx: 0, intents: [], aiT: 0.6, fast: false, coinT: 0, swap: new Set(), hint: '',
+    results: null,
+  };
+}
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = newDuelState(chosenLeader);
+  state.S.ev.length = 0;
+}
+function startMulligan() { state = newDuelState(chosenLeader); state.S.ev.length = 0; scene = 'mulligan'; sfx.coin(); }
+function finishMulligan() {
+  const S = state.S;
+  E.mulligan(S, YOU, [...state.swap]); E.aiMulligan(S, AI);
+  drain(); scene = 'play'; refreshIntents();
+}
+const busy = () => !!state.cur || state.queue.length > 0;
+const speed = () => tune.anim_speed * (state.fast ? tune.fast_speed : 1);
+
+// ---- Layout ---------------------------------------------------------------------------
+const LEADER_R = side => side === YOU ? { x: 16, y: 396, w: 206, h: 260 } : { x: 16, y: 12, w: 206, h: 260 };
+const UNIT_W = 108, UNIT_H = 132, ROW_Y = { 0: 412, 1: 196 };
+function unitRect(side, i, n) { const cx = 640 + (i - (n - 1) / 2) * 124; return { x: cx - UNIT_W / 2, y: ROW_Y[side] - UNIT_H / 2, w: UNIT_W, h: UNIT_H }; }
+const HAND_W = 110, HAND_H = 154;
+function handRects() {
+  const n = state.S.p[YOU].hand.length, sp = Math.min(118, 720 / Math.max(1, n)), out = [];
+  for (let i = 0; i < n; i++) out.push({ x: 645 + (i - (n - 1) / 2) * sp - HAND_W / 2, y: 566, w: HAND_W, h: HAND_H });
+  return out;
+}
+const BTN = { end: { x: 1068, y: 270, w: 196, h: 66 }, canteen: { x: 1068, y: 344, w: 196, h: 40 }, scrap: { x: 1068, y: 452, w: 196, h: 108 } };
+function selHandBtns(r) { return { play: { x: r.x - 92, y: r.y + 20, w: 80, h: 38 }, strip: { x: r.x + r.w + 12, y: r.y + 20, w: 84, h: 38 } }; }
+// Everything clickable in play, top-most first.
+function hits() {
+  const S = state.S, out = [], hr = handRects();
+  if (state.sel && state.sel.k === 'hand' && hr[state.sel.i]) {
+    const b = selHandBtns(liftRect(hr[state.sel.i]));
+    out.push({ kind: 'btn', id: 'play', r: b.play }, { kind: 'btn', id: 'strip', r: b.strip });
+  }
+  for (let i = hr.length - 1; i >= 0; i--) out.push({ kind: 'hand', i, r: liftRect(hr[i], i) });
+  for (const side of [YOU, AI]) S.p[side].board.forEach((u, i, a) => out.push({ kind: 'unit', side, uid: u.uid, r: unitRect(side, i, a.length) }));
+  out.push({ kind: 'leader', side: YOU, r: LEADER_R(YOU) }, { kind: 'leader', side: AI, r: LEADER_R(AI) });
+  for (const id in BTN) out.push({ kind: 'btn', id, r: BTN[id] });
+  return out;
+}
+function liftRect(r, i) {
+  const sel = state.sel && state.sel.k === 'hand' && (i === undefined || state.sel.i === i);
+  const hov = i !== undefined && hoverHand() === i;
+  return (sel && (i === undefined || state.sel.i === i)) || hov ? { ...r, y: r.y - 70 } : r;
+}
+function hoverHand() {
+  const hr = handRects();
+  for (let i = hr.length - 1; i >= 0; i--) if (inside({ ...hr[i], y: hr[i].y - 70, h: hr[i].h + 70 }, mouse.x, mouse.y) && mouse.y > 500) return i;
+  return -1;
+}
+function hitAt(x, y) { return hits().find(h => inside(h.r, x, y)) || null; }
+function refPos(ref) {
+  if (!ref) return { x: 640, y: 360 };
+  if (ref.uid === E.LEADER) { const r = LEADER_R(ref.side); return { x: r.x + r.w / 2, y: r.y + 80 }; }
+  const d = state.disp.get(ref.uid) || state.ghosts.get(ref.uid);
+  return d ? { x: d.x + UNIT_W / 2, y: d.y + UNIT_H / 2 } : { x: 640, y: ROW_Y[ref.side] };
+}
+
+// ---- Events from the engine become one-at-a-time animations ----------------------------------
+function drain() {
+  const S = state.S;
+  for (const ev of S.ev) {
+    if (ev.e === 'death') { const d = state.disp.get(ev.uid); if (d) state.ghosts.set(ev.uid, { ...d, id: ev.id, side: ev.side }); }
+    state.queue.push(ev);
+  }
+  S.ev.length = 0;
+}
+function floatText(x, y, s, col, size = 26, burst = false, dur = 1.0) { state.floats.push({ x, y, s, col, size, burst, t: 0, dur }); }
+function startEvent(ev) {
+  const S = state.S, sp = 1;
+  let dur = 0;
+  const leaderName = pi => D.leaderById[S.p[pi].leader].name;
+  switch (ev.e) {
+    case 'turn': {
+      state.banner = { s: ev.pi === YOU ? 'YOUR TURN' : 'RIVAL TURN', sub: ev.pi === YOU ? '' : `${leaderName(AI)} plans...`, t: 0, dur: 0.9, col: ev.pi === YOU ? '#f2c33a' : '#e8322b' };
+      dur = 0.55; sfx.turn();
+      if (ev.pi === YOU) { state.sel = null; state.targets = null; }
+      break;
+    }
+    case 'play': {
+      const d = D.byId[ev.id];
+      const big = ev.pi === AI || d.k !== 'S';
+      if (big) { state.splash = { id: ev.id, pi: ev.pi, t: 0, dur: ev.pi === AI ? 1.0 : 0.55 }; dur = ev.pi === AI ? 0.95 : 0.45; }
+      else dur = 0.12;
+      sfx.play(); break;
+    }
+    case 'summon': { const p = refPos({ side: ev.side, uid: ev.uid }); state.puffs.push({ x: p.x, y: p.y, t: 0, dur: 0.45, col: '#f0c27a' }); dur = 0.15; break; }
+    case 'attack': { state.lunge = { side: ev.side, uid: ev.uid, to: ev.to, t: 0, dur: 0.34 }; dur = 0.34; sfx.swing(); break; }
+    case 'dmg': {
+      const p = refPos({ side: ev.side, uid: ev.uid });
+      floatText(p.x + (rng() - 0.5) * 20, p.y - 10, String(ev.n), '#ffe14a', 40, true, 1.1);
+      if (ev.abs) floatText(p.x + 40, p.y + 26, `-${ev.abs} ARMOUR`, '#cfd6d8', 18, false, 1.0);
+      state.shake = Math.min(14, 4 + ev.n * 1.5); sfx.hit(ev.n); dur = 0.16; break;
+    }
+    case 'death': {
+      const g = state.ghosts.get(ev.uid); const p = g ? { x: g.x + UNIT_W / 2, y: g.y + UNIT_H / 2 } : refPos({ side: ev.side, uid: ev.uid });
+      state.ghosts.delete(ev.uid); state.puffs.push({ x: p.x, y: p.y, t: 0, dur: 0.6, col: '#5a4a3a', big: true });
+      floatText(p.x, p.y - 40, 'WRECKED!', '#e8322b', 24, false, 0.9); sfx.death(); dur = 0.3; break;
+    }
+    case 'mutate': {
+      const p = refPos({ side: ev.side, uid: ev.uid });
+      state.puffs.push({ x: p.x, y: p.y, t: 0, dur: 0.8, col: '#8fe33a', big: true });
+      floatText(p.x, p.y - 56, 'MUTATED!', '#8fe33a', 30, true, 1.3); sfx.mutate(); dur = 0.75; break;
+    }
+    case 'armor': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 120, `+${ev.n} ARMOUR`, '#cfd6d8', 24, false); sfx.armor(); dur = 0.25; break; }
+    case 'heal': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 100, `+${ev.n}`, '#8fe33a', 34, false); sfx.armor(); dur = 0.25; break; }
+    case 'buff': { const p = refPos({ side: ev.side, uid: ev.uid }); floatText(p.x, p.y - 30, `+${ev.a}/+${ev.h}`, '#8fe33a', 26, false); sfx.armor(); dur = 0.22; break; }
+    case 'strip': {
+      floatText(645, ev.pi === YOU ? 520 : 80, ev.pi === YOU ? '+1 WATER NEXT TURN' : 'RIVAL STRIPS A CARD FOR WATER', '#7fd0ff', 22, false, 1.2);
+      if (ev.pi === AI) state.splash = { id: ev.id, pi: AI, t: 0, dur: 0.8, stripped: true };
+      sfx.strip(); dur = ev.pi === AI ? 0.8 : 0.3; break;
+    }
+    case 'power': {
+      const L = D.leaderById[S.p[ev.pi].leader];
+      state.banner = { s: `${L.name.toUpperCase()}: POWER ON`, sub: L.powerTxt, t: 0, dur: 1.8, col: ev.pi === YOU ? '#8fe33a' : '#e8322b' };
+      sfx.power(); dur = 1.2; break;
+    }
+    case 'draw': dur = ev.pi === YOU ? 0.08 : 0; if (ev.pi === YOU) sfx.click(); break;
+    case 'burn': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2 + 300, r.y + 60, `HAND FULL: ${D.byId[ev.id].name} LOST`, '#e8322b', 20, false, 1.4); dur = 0.5; break; }
+    case 'fatigue': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 60, `FATIGUE ${ev.n}`, '#e8322b', 26, true); dur = 0.4; break; }
+    case 'equip': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 150, 'ARMED!', '#f2c33a', 26, false); sfx.armor(); dur = 0.2; break; }
+    case 'break': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 170, 'WEAPON BROKE', '#cfd6d8', 20, false); dur = 0.25; break; }
+    case 'canteen': { floatText(BTN.canteen.x + 98, BTN.canteen.y - 4, '+1 WATER', '#7fd0ff', 22, false); sfx.armor(); dur = 0.2; break; }
+    case 'over': dur = 1.0; (ev.winner === YOU ? sfx.win : sfx.lose)(); break;
+    default: dur = 0;
+  }
+  state.cur = ev; state.curT = 0; state.curDur = dur * sp;
+}
+function stepAnims(dt) {
+  const k = dt * speed();
+  if (state.cur) { state.curT += k; if (state.curT >= state.curDur) state.cur = null; }
+  while (!state.cur && state.queue.length) { startEvent(state.queue.shift()); if (state.curDur <= 0) state.cur = null; }
+  for (const f of state.floats) f.t += k; state.floats = state.floats.filter(f => f.t < f.dur);
+  for (const p of state.puffs) p.t += k; state.puffs = state.puffs.filter(p => p.t < p.dur);
+  if (state.lunge) { state.lunge.t += k; if (state.lunge.t >= state.lunge.dur) state.lunge = null; }
+  if (state.splash) { state.splash.t += k; if (state.splash.t >= state.splash.dur) state.splash = null; }
+  if (state.banner) { state.banner.t += k; if (state.banner.t >= state.banner.dur) state.banner = null; }
+  state.shake = Math.max(0, state.shake - dt * 40);
+  // units glide to their slots
+  const S = state.S, seen = new Set();
+  for (const side of [YOU, AI]) S.p[side].board.forEach((u, i, a) => {
+    const r = unitRect(side, i, a.length); seen.add(u.uid);
+    const d = state.disp.get(u.uid);
+    if (!d) state.disp.set(u.uid, { x: r.x, y: r.y + (side === YOU ? 30 : -30) });
+    else { const f = 1 - Math.exp(-dt * 12); d.x += (r.x - d.x) * f; d.y += (r.y - d.y) * f; }
+  });
+  for (const uid of [...state.disp.keys()]) if (!seen.has(uid)) state.disp.delete(uid);
+}
+function refreshIntents() { state.intents = state.S.phase === 'play' ? E.computeIntents(state.S, AI) : []; }
+
+// ---- The player's actions ------------------------------------------------------------------
+const myTurn = () => state.S.phase === 'play' && state.S.turn === YOU && !busy();
+function after() { drain(); refreshIntents(); }
+function cancelSel() { state.sel = null; state.targets = null; state.tidx = 0; }
+function selectHand(i) {
+  const S = state.S; if (!S.p[YOU].hand[i]) return;
+  if (state.sel && state.sel.k === 'hand' && state.sel.i === i) { tryPlay(i); return; }
+  state.sel = { k: 'hand', i }; state.targets = null; sfx.click();
+}
+function tryPlay(i) {
+  const S = state.S, id = S.p[YOU].hand[i], d = D.byId[id];
+  if (!E.canPlay(S, YOU, i)) { sfx.nope(); state.hint = E.cost(S, YOU, id) > S.p[YOU].water ? 'Not enough Water' : (d.k === 'S' && S.p[YOU].board.length >= tune.board_max ? 'Your board is full' : 'No target for that'); return; }
+  if (d.tgt) { state.sel = { k: 'hand', i }; state.targets = E.targetsFor(S, YOU, d.tgt); state.tidx = 0; state.hint = 'Pick a target'; return; }
+  E.play(S, YOU, i); cancelSel(); after();
+}
+function tryStrip(i) {
+  const S = state.S;
+  if (!E.canStrip(S, YOU)) { sfx.nope(); state.hint = S.p[YOU].strippedTurn ? 'One strip per turn' : 'Not on the turn you drink the Canteen'; return; }
+  E.strip(S, YOU, i); cancelSel(); after();
+}
+function selectUnit(uid) {
+  const S = state.S, u = E.findUnit(S, YOU, uid);
+  if (!E.canAttack(S, YOU, u)) { sfx.nope(); state.hint = u && u.attacked ? 'Already attacked this turn' : 'Not ready: it attacks next turn (Rush attacks now)'; return; }
+  state.sel = { k: 'unit', uid }; state.targets = E.attackTargets(S, YOU, u); state.tidx = 0; sfx.click();
+}
+function selectWeapon() {
+  const S = state.S;
+  if (!E.canWeapon(S, YOU)) { sfx.nope(); state.hint = !S.p[YOU].weapon ? 'Equip a weapon to attack with your leader' : (S.p[YOU].wAttacked ? 'Your leader already attacked' : 'Melee weapons hit Survivors only'); return; }
+  state.sel = { k: 'weapon' }; state.targets = E.weaponTargets(S, YOU); state.tidx = 0; sfx.click();
+}
+function useTarget(ref) {
+  const S = state.S, sel = state.sel;
+  if (!sel || !state.targets || !state.targets.some(r => E.sameRef(r, ref))) return false;
+  if (sel.k === 'hand') E.play(S, YOU, sel.i, ref);
+  else if (sel.k === 'unit') E.attack(S, YOU, sel.uid, ref);
+  else if (sel.k === 'weapon') E.weaponAttack(S, YOU, ref);
+  cancelSel(); after(); return true;
+}
+function endTurn() { if (!myTurn()) return; cancelSel(); E.endTurn(state.S, YOU); after(); state.aiT = tune.ai_action_delay; }
+function clickPlay(h) {
+  if (!h) { cancelSel(); return; }
+  if (h.kind === 'btn' && h.id === 'end') { endTurn(); return; }
+  if (!myTurn()) return;
+  const S = state.S;
+  if (state.targets && (h.kind === 'unit' || h.kind === 'leader')) {
+    const ref = { side: h.side, uid: h.kind === 'leader' ? E.LEADER : h.uid };
+    if (useTarget(ref)) return;
+  }
+  if (h.kind === 'btn') {
+    if (h.id === 'play' && state.sel) tryPlay(state.sel.i);
+    else if (h.id === 'strip' && state.sel) tryStrip(state.sel.i);
+    else if (h.id === 'scrap') { if (state.sel && state.sel.k === 'hand') tryStrip(state.sel.i); else state.hint = 'Pick a card first, then STRIP it here for +1 Water next turn'; }
+    else if (h.id === 'canteen') { if (E.canteen(S, YOU)) after(); else sfx.nope(); }
+    return;
+  }
+  if (h.kind === 'hand') { selectHand(h.i); return; }
+  if (h.kind === 'unit' && h.side === YOU) { selectUnit(h.uid); return; }
+  if (h.kind === 'leader' && h.side === YOU) { selectWeapon(); return; }
+  cancelSel();
+}
+function dropCard(i, x, y) {
+  if (!myTurn()) return;
+  if (inside(BTN.scrap, x, y)) { tryStrip(i); return; }
+  if (y < 520 && y > 120) { state.sel = { k: 'hand', i }; tryPlay(i); }
+}
+function playInput(dt) {
+  // mouse
+  if (mouse.down && !mouse.moved) { mouse.held += dt; if (mouse.held >= tune.hold_to_read && !mouse.zoom) mouse.zoom = hitAt(mouse.dx, mouse.dy) || { kind: 'none' }; }
+  for (const m of mouse.q) {
+    if (m.t === 'down') mouse.press = hitAt(m.x, m.y);
+    else if (m.t === 'right') { const h = hitAt(m.x, m.y); if (h && h.kind === 'hand' && myTurn()) { tryStrip(h.i); } else cancelSel(); }
+    else if (m.t === 'up') {
+      if (m.zoomed) continue;
+      if (m.moved && mouse.press && mouse.press.kind === 'hand') dropCard(mouse.press.i, m.x, m.y);
+      else if (!m.moved) clickPlay(hitAt(m.x, m.y));
+      mouse.press = null;
+    }
+  }
+  mouse.q.length = 0;
+  // keys
+  if (pressed('KeyF')) state.fast = !state.fast;
+  if (pressed('Space')) endTurn();
+  if (!myTurn()) return;
+  const S = state.S;
+  for (let i = 0; i < 8; i++) if (pressed('Digit' + (i + 1))) selectHand(i);
+  if (state.targets && state.targets.length) {
+    if (pressed('ArrowRight') || pressed('ArrowUp')) state.tidx = (state.tidx + 1) % state.targets.length;
+    if (pressed('ArrowLeft') || pressed('ArrowDown')) state.tidx = (state.tidx + state.targets.length - 1) % state.targets.length;
+    if (pressed('Enter')) useTarget(state.targets[state.tidx]);
+  } else if (pressed('Enter') && state.sel && state.sel.k === 'hand') tryPlay(state.sel.i);
+  if (pressed('KeyS') && state.sel && state.sel.k === 'hand') tryStrip(state.sel.i);
+  if (pressed('KeyA')) {
+    const ready = S.p[YOU].board.filter(u => E.canAttack(S, YOU, u));
+    if (ready.length) { const cur = state.sel && state.sel.k === 'unit' ? ready.findIndex(u => u.uid === state.sel.uid) : -1; selectUnit(ready[(cur + 1) % ready.length].uid); }
+  }
+  if (pressed('KeyW')) selectWeapon();
+  if (pressed('KeyC')) { if (E.canteen(S, YOU)) after(); }
+  if (pressed('Escape')) cancelSel();
+}
+function aiStep(dt) {
+  const S = state.S;
+  if (S.phase !== 'play' || S.turn !== AI || busy()) return;
+  state.aiT -= dt * speed();
+  if (state.aiT > 0) return;
+  const a = E.aiChoose(S, AI);
+  if (a) E.apply(S, AI, a); else E.endTurn(S, AI);
+  drain(); refreshIntents();
+  state.aiT = tune.ai_action_delay;
+}
+
+// ---- Drawing: table ----------------------------------------------------------------------------
+function table() {
+  ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+  // the wasteland strip between the rows
+  ctx.fillStyle = 'rgba(40,22,12,0.35)'; ctx.fillRect(240, 298, 810, 14);
+  ctx.strokeStyle = A.INK; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(240, 298); ctx.lineTo(1050, 298); ctx.moveTo(240, 312); ctx.lineTo(1050, 312); ctx.stroke();
+  for (let x = 260; x < 1040; x += 34) { ctx.beginPath(); ctx.moveTo(x, 300); ctx.lineTo(x + 12, 310); ctx.stroke(); }
+  // row bays
+  for (const side of [YOU, AI]) {
+    const y = ROW_Y[side] - UNIT_H / 2 - 8;
+    ctx.fillStyle = side === YOU ? 'rgba(217,104,43,0.10)' : 'rgba(47,143,157,0.10)';
+    ctx.strokeStyle = 'rgba(23,17,13,0.35)'; ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
+    ctx.beginPath(); ctx.roundRect(250, y, 790, UNIT_H + 16, 14); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+function drawUnit(u, side, r, o = {}) {
+  const S = state.S, d = D.byId[u.id], F = A.FACTION[d.f], g = ctx;
+  const t = state.t;
+  g.save();
+  if (o.alpha !== undefined) g.globalAlpha = o.alpha;
+  const { x, y, w, h } = r;
+  if (o.ready) { g.save(); g.shadowColor = '#ffe14a'; g.shadowBlur = 18 + Math.sin(t * 6) * 6; A.inkFill(g, () => { g.beginPath(); g.roundRect(x - 2, y - 2, w + 4, h + 4, 14); }, '#ffe14a', 0); g.restore(); }
+  if (o.target) { g.save(); g.shadowColor = '#e8322b'; g.shadowBlur = 22 + Math.sin(t * 8) * 8; A.inkFill(g, () => { g.beginPath(); g.roundRect(x - 3, y - 3, w + 6, h + 6, 14); }, o.focus ? '#ffe14a' : '#e8322b', 0); g.restore(); }
+  if (u.guard) { // steel Guard frame with rivets
+    A.inkFill(g, () => { g.beginPath(); g.moveTo(x - 8, y + 6); g.lineTo(x + w / 2, y - 12); g.lineTo(x + w + 8, y + 6); g.lineTo(x + w + 8, y + h - 10); g.lineTo(x + w / 2, y + h + 10); g.lineTo(x - 8, y + h - 10); g.closePath(); }, '#8d989c', 3);
+    for (const [rx, ry] of [[x - 3, y + 12], [x + w + 3, y + 12], [x - 3, y + h - 14], [x + w + 3, y + h - 14]]) A.inkFill(g, () => { g.beginPath(); g.arc(rx, ry, 3, 0, 7); }, '#cfd6d8', 1.5);
+  }
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(x, y, w, h, 12); }, u.mutated ? '#4f7a2a' : F.c, 3.5);
+  A.hatchRect(g, x, y, w, h, 'rgba(23,17,13,0.16)', 7);
+  g.save(); g.beginPath(); g.roundRect(x + 6, y + 6, w - 12, h - 34, 8); g.clip();
+  const sky = g.createLinearGradient(0, y, 0, y + h - 28); sky.addColorStop(0, F.sky[0]); sky.addColorStop(1, F.sky[1]);
+  g.fillStyle = u.mutated ? '#b9e07a' : sky; g.fillRect(x + 6, y + 6, w - 12, h - 34);
+  g.drawImage(A.figureCanvas(d.art, u.mutated), x + 2, y - 4, w - 4, w - 4);
+  g.restore();
+  g.strokeStyle = A.INK; g.lineWidth = 3; g.beginPath(); g.roundRect(x + 6, y + 6, w - 12, h - 34, 8); g.stroke();
+  // name
+  g.font = `14px ${FONT}`; let ns = 14; while (g.measureText(u.name).width > w - 12 && ns > 10) { ns--; g.font = `${ns}px ${FONT}`; }
+  A.outlinedText(g, u.name.toUpperCase(), x + w / 2, y + h - 15, ns, '#fff3dc', 'center', FONT, A.INK, 3);
+  // stats
+  const atk = E.effAtk(S, side, u), hpMax = E.effHp(S, side, u), hp = hpMax - u.dmg;
+  A.inkFill(g, () => A.burstPath(g, x - 4, y + h - 34, 18, 13, 8, 0.2), '#f2c33a', 2.5);
+  A.outlinedText(g, String(atk), x - 4, y + h - 33, 22, atk > u.atk ? '#c8ff9a' : '#fff', 'center', FONT, A.INK, 4);
+  A.inkFill(g, () => A.shieldPath(g, x + w + 4, y + h - 36, 15), u.dmg ? '#a8201a' : '#d8322b', 2.5);
+  A.outlinedText(g, String(hp), x + w + 4, y + h - 34, 22, u.dmg ? '#ffb0a0' : '#fff', 'center', FONT, A.INK, 4);
+  // rush: red speed streaks
+  if (u.rush) for (let i = 0; i < 3; i++) { g.strokeStyle = A.INK; g.lineWidth = 5; g.beginPath(); g.moveTo(x - 4, y + 30 + i * 16); g.lineTo(x - 22 + i * 3, y + 30 + i * 16); g.stroke(); g.strokeStyle = '#e8322b'; g.lineWidth = 2.5; g.stroke(); }
+  // mutating marker
+  if (u.mutPending) {
+    const p = 1 + Math.sin(t * 5) * 0.12;
+    g.save(); g.shadowColor = '#8fe33a'; g.shadowBlur = 16;
+    A.inkFill(g, () => A.burstPath(g, x + w - 6, y + 6, 16 * p, 10 * p, 7, t), '#8fe33a', 2.5); g.restore();
+    g.strokeStyle = A.INK; g.lineWidth = 2.5; g.beginPath(); g.arc(x + w - 6, y + 6, 6, t * 3, t * 3 + 4.4); g.stroke();
+    A.outlinedText(g, 'MUTATING', x + w / 2, y - 10, 14, '#8fe33a', 'center', FONT, A.INK, 3);
+  }
+  if (o.sick) A.outlinedText(g, 'NOT READY', x + w / 2, y + 22, 12, '#cfd6d8', 'center', FONT, A.INK, 3);
+  g.restore();
+}
+function drawLeader(side) {
+  const S = state.S, p = S.p[side], L = D.leaderById[p.leader], F = A.FACTION[L.f], r = LEADER_R(side), g = ctx;
+  const t = state.t;
+  const tgt = state.targets && state.targets.some(x => x.side === side && x.uid === E.LEADER);
+  const focus = tgt && state.targets[state.tidx] && E.sameRef(state.targets[state.tidx], { side, uid: E.LEADER });
+  const ready = side === YOU && myTurn() && E.canWeapon(S, YOU);
+  if (tgt || ready) { g.save(); g.shadowColor = tgt ? '#e8322b' : '#ffe14a'; g.shadowBlur = 22 + Math.sin(t * 7) * 7; A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 16); }, focus ? '#ffe14a' : (tgt ? '#e8322b' : '#ffe14a'), 0); g.restore(); }
+  let ox = 0, oy = 0;
+  if (state.lunge && state.lunge.uid === E.LEADER && state.lunge.side === side) { const q = lungeOffset(r.x + r.w / 2, r.y + 80, state.lunge); ox = q.x; oy = q.y; }
+  g.save(); g.translate(ox, oy);
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, 14); }, F.c, 4);
+  A.hatchRect(g, r.x, r.y, r.w, r.h, 'rgba(23,17,13,0.18)', 8);
+  g.save(); g.beginPath(); g.roundRect(r.x + 8, r.y + 30, r.w - 16, 118, 8); g.clip();
+  const sky = g.createLinearGradient(0, r.y + 30, 0, r.y + 148); sky.addColorStop(0, F.sky[0]); sky.addColorStop(1, F.sky[1]);
+  g.fillStyle = p.powered ? '#c9f08a' : sky; g.fillRect(r.x + 8, r.y + 30, r.w - 16, 118);
+  g.drawImage(A.figureCanvas(L.art, false), r.x + r.w / 2 - 74, r.y + 8, 148, 148);
+  g.restore(); g.strokeStyle = A.INK; g.lineWidth = 3.5; g.beginPath(); g.roundRect(r.x + 8, r.y + 30, r.w - 16, 118, 8); g.stroke();
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 6, r.y + 4, r.w - 12, 26, 6); }, A.INK, 0);
+  A.outlinedText(g, L.name.toUpperCase(), r.x + r.w / 2, r.y + 18, 18, '#fff3dc', 'center', FONT, A.INK, 2);
+  // HP, Armour, weapon
+  A.inkFill(g, () => A.shieldPath(g, r.x + 30, r.y + 138, 24), p.hp <= 8 ? '#a8201a' : '#d8322b', 3);
+  A.outlinedText(g, String(Math.max(0, p.hp)), r.x + 30, r.y + 140, 30, '#fff', 'center', FONT, A.INK, 5);
+  if (p.armor > 0) { A.inkFill(g, () => A.shieldPath(g, r.x + 76, r.y + 140, 17), '#9aa0a2', 3); A.outlinedText(g, String(p.armor), r.x + 76, r.y + 142, 22, '#fff', 'center', FONT, A.INK, 4); }
+  if (p.weapon) {
+    const wx = r.x + r.w - 32, wy = r.y + 138;
+    A.inkFill(g, () => A.burstPath(g, wx, wy, 22, 16, 8, 0.3), '#f2c33a', 3);
+    A.outlinedText(g, String(p.weapon.atk), wx, wy + 1, 24, '#fff', 'center', FONT, A.INK, 4);
+    A.outlinedText(g, `${p.weapon.dur} USES`, wx - 6, wy - 30, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  }
+  // goal and power
+  const need = tune[L.goalKey];
+  const gy = r.y + 168;
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 8, gy, r.w - 16, r.h - 176, 6); }, '#efe3c6', 2.5);
+  if (p.powered) {
+    g.save(); g.shadowColor = '#8fe33a'; g.shadowBlur = 12 + Math.sin(t * 4) * 5;
+    A.outlinedText(g, 'POWER ON', r.x + r.w / 2, gy + 14, 20, '#8fe33a', 'center', FONT, A.INK, 4); g.restore();
+    g.font = `bold 12px ${A.BODY}`; A.wrap(g, L.powerTxt, r.w - 28).slice(0, 3).forEach((l, i) => body(l, r.x + r.w / 2, gy + 36 + i * 15, 12, A.INK, 'center'));
+  } else {
+    g.font = `bold 11px ${A.BODY}`;
+    A.wrap(g, 'GOAL: ' + L.goalTxt(need), r.w - 28).slice(0, 2).forEach((l, i) => body(l, r.x + r.w / 2, gy + 11 + i * 13, 11, A.INK, 'center'));
+    const bx = r.x + 16, bw = r.w - 32, by = gy + 32;
+    A.inkFill(g, () => { g.beginPath(); g.roundRect(bx, by, bw, 15, 5); }, '#5a4a3a', 2.5);
+    if (p.goal > 0) A.inkFill(g, () => { g.beginPath(); g.roundRect(bx, by, bw * p.goal / need, 15, 5); }, '#f2c33a', 2.5);
+    A.outlinedText(g, `${p.goal} / ${need}`, r.x + r.w / 2, by + 8, 13, '#fff', 'center', FONT, A.INK, 3);
+    g.font = `bold 10.5px ${A.BODY}`;
+    A.wrap(g, 'Then: ' + L.powerTxt, r.w - 26).slice(0, 2).forEach((l, i) => body(l, r.x + r.w / 2, by + 27 + i * 12, 10.5, '#4a3a2a', 'center'));
+  }
+  g.restore();
+}
+function lungeOffset(x, y, L) {
+  const to = refPos(L.to), dx = to.x - x, dy = to.y - y, dl = Math.hypot(dx, dy) || 1;
+  const k = Math.sin(Math.PI * Math.min(1, L.t / L.dur)) * Math.min(70, dl * 0.45);
+  return { x: dx / dl * k, y: dy / dl * k };
+}
+function arrow(x1, y1, x2, y2, col, dashed, w = 6) {
+  const g = ctx, mx = (x1 + x2) / 2, my = Math.min(y1, y2) - 40;
+  g.save(); g.lineCap = 'round';
+  if (dashed) g.setLineDash([12, 9]);
+  for (const [lw, c] of [[w + 5, A.INK], [w, col]]) { g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); g.moveTo(x1, y1); g.quadraticCurveTo(mx, my, x2, y2); g.stroke(); }
+  g.setLineDash([]);
+  const a = Math.atan2(y2 - my, x2 - mx);
+  A.inkFill(g, () => { g.beginPath(); g.moveTo(x2 + Math.cos(a) * 6, y2 + Math.sin(a) * 6); g.lineTo(x2 + Math.cos(a + 2.5) * 22, y2 + Math.sin(a + 2.5) * 22); g.lineTo(x2 + Math.cos(a - 2.5) * 22, y2 + Math.sin(a - 2.5) * 22); g.closePath(); }, col, 3);
+  g.restore();
+  return { mx, my };
+}
+function button(r, label, fill, on, hot, size = 24) {
+  const g = ctx;
+  if (hot && on) { g.save(); g.shadowColor = fill; g.shadowBlur = 18; }
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, 10); }, on ? fill : '#6a5a4a', 3.5);
+  if (hot && on) g.restore();
+  A.hatchRect(g, r.x + r.w * 0.6, r.y, r.w * 0.4, r.h, 'rgba(23,17,13,0.25)', 6);
+  g.strokeStyle = A.INK; g.lineWidth = 3.5; g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, 10); g.stroke();
+  A.outlinedText(g, label, r.x + r.w / 2, r.y + r.h / 2 + 1, size, on ? '#fff' : '#bdb2a4', 'center', FONT, A.INK, 4);
+}
+function sidePanel() {
+  const S = state.S, me = S.p[YOU], ai = S.p[AI], g = ctx;
+  // rival hand and deck
+  A.outlinedText(g, `RIVAL HAND ${ai.hand.length}   DECK ${ai.deck.length}`, 1166, 22, 16, '#fff3dc', 'center', FONT, A.INK, 3);
+  for (let i = 0; i < ai.hand.length; i++) A.drawCard(g, 1076 + i * 18, 36, 44, D.byId[ai.hand[i]], { back: true });
+  // type triangle
+  const cx = 1166, cy = 168;
+  A.outlinedText(g, 'TYPE ADVANTAGE: +1 DAMAGE', cx, 112, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+  const pts = { Flesh: [cx, cy - 34], Mutant: [cx + 62, cy + 40], Machine: [cx - 62, cy + 40] };
+  for (const [a, b] of [['Flesh', 'Mutant'], ['Mutant', 'Machine'], ['Machine', 'Flesh']]) {
+    const [x1, y1] = pts[a], [x2, y2] = pts[b]; const k1 = 0.3, k2 = 0.7;
+    g.strokeStyle = A.INK; g.lineWidth = 3; g.beginPath(); g.moveTo(x1 + (x2 - x1) * k1, y1 + (y2 - y1) * k1); g.lineTo(x1 + (x2 - x1) * k2, y1 + (y2 - y1) * k2); g.stroke();
+    const ax = x1 + (x2 - x1) * k2, ay = y1 + (y2 - y1) * k2, an = Math.atan2(y2 - y1, x2 - x1);
+    A.inkFill(g, () => { g.beginPath(); g.moveTo(ax + Math.cos(an) * 8, ay + Math.sin(an) * 8); g.lineTo(ax + Math.cos(an + 2.4) * 9, ay + Math.sin(an + 2.4) * 9); g.lineTo(ax + Math.cos(an - 2.4) * 9, ay + Math.sin(an - 2.4) * 9); g.closePath(); }, '#fff3dc', 2);
+  }
+  for (const k in pts) A.outlinedText(g, k.toUpperCase(), pts[k][0], pts[k][1], 15, A.TYPE_COL[k], 'center', FONT, A.INK, 3.5);
+  A.outlinedText(g, 'BEATS', cx, cy + 14, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  // end turn
+  const mine = S.turn === YOU && S.phase === 'play';
+  const anyMove = mine && E.listActions(S, YOU).some(a => a.t !== 'strip' && a.t !== 'canteen');
+  button(BTN.end, mine ? 'END TURN' : 'RIVAL TURN', mine ? (anyMove ? '#d9682b' : '#3aa040') : '#5a4a3a', mine, mine && !anyMove, 28);
+  if (mine) A.outlinedText(g, 'SPACE', BTN.end.x + BTN.end.w / 2, BTN.end.y + BTN.end.h - 9, 12, '#fff3dc', 'center', FONT, A.INK, 3);
+  // canteen
+  if (me.canteen) button(BTN.canteen, 'SPARE CANTEEN +1', '#3aa7e8', E.canCanteen(S, YOU) && myTurn(), false, 17);
+  // water
+  const wy = 404;
+  A.outlinedText(g, `WATER ${me.water} / ${me.maxWater}` + (me.nextBonus ? `   +${me.nextBonus} NEXT` : ''), 1166, wy - 8, 17, '#7fd0ff', 'center', FONT, A.INK, 3.5);
+  for (let i = 0; i < tune.water_max; i++) {
+    const x = 1082 + i * 24, full = i < me.water, slot = i < me.maxWater;
+    A.inkFill(g, () => A.dropPath(g, x, wy + 24, 8.5), full ? '#3aa7e8' : (slot ? '#24485a' : 'rgba(40,30,20,0.4)'), 2.2);
+  }
+  if (me.water > tune.water_max) A.outlinedText(g, `+${me.water - tune.water_max}`, 1258, wy + 22, 15, '#7fd0ff', 'center', FONT, A.INK, 3);
+  // scrap pile
+  const sr = BTN.scrap, canS = myTurn() && E.canStrip(S, YOU);
+  const hot = canS && ((state.sel && state.sel.k === 'hand') || (mouse.down && mouse.moved && mouse.press && mouse.press.kind === 'hand'));
+  if (hot) { g.save(); g.shadowColor = '#7fd0ff'; g.shadowBlur = 20 + Math.sin(state.t * 6) * 6; }
+  A.inkFill(g, () => { g.beginPath(); g.moveTo(sr.x + 8, sr.y + 30); g.lineTo(sr.x + sr.w - 8, sr.y + 30); g.lineTo(sr.x + sr.w - 22, sr.y + sr.h); g.lineTo(sr.x + 22, sr.y + sr.h); g.closePath(); }, canS ? '#8a5a32' : '#5a4a3a', 3.5);
+  if (hot) g.restore();
+  A.hatchRect(g, sr.x + 22, sr.y + 30, sr.w - 44, sr.h - 30, 'rgba(23,17,13,0.3)', 6);
+  for (let i = 0; i < 4; i++) { g.strokeStyle = A.INK; g.lineWidth = 3; g.beginPath(); g.moveTo(sr.x + 40 + i * 38, sr.y + 36); g.lineTo(sr.x + 46 + i * 34, sr.y + sr.h - 6); g.stroke(); }
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(sr.x, sr.y + 18, sr.w, 16, 4); }, '#6a6a60', 3);
+  A.outlinedText(g, 'SCRAP: STRIP FOR WATER', sr.x + sr.w / 2, sr.y + 6, 15, canS ? '#fff3dc' : '#bdb2a4', 'center', FONT, A.INK, 3);
+  A.outlinedText(g, me.strippedTurn ? 'STRIPPED THIS TURN' : '1 card a turn: +1 next turn', sr.x + sr.w / 2, sr.y + 66, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  // your deck and speed
+  A.outlinedText(g, `YOUR DECK ${me.deck.length}`, 1166, 578, 16, '#fff3dc', 'center', FONT, A.INK, 3);
+  A.outlinedText(g, state.fast ? 'F: RIVAL FAST (ON)' : 'F: FAST RIVAL', 1166, 600, 13, state.fast ? '#f2c33a' : '#d8c8b0', 'center', FONT, A.INK, 3);
+  A.outlinedText(g, 'M: MUTE   P: PAUSE', 1166, 620, 13, '#d8c8b0', 'center', FONT, A.INK, 3);
+}
+function drawHand() {
+  const S = state.S, me = S.p[YOU], hr = handRects(), hov = hoverHand();
+  const dragI = mouse.down && mouse.moved && mouse.press && mouse.press.kind === 'hand' ? mouse.press.i : -1;
+  me.hand.forEach((id, i) => {
+    if (i === dragI) return;
+    const isSel = state.sel && state.sel.k === 'hand' && state.sel.i === i;
+    if (i === hov || isSel) return; // drawn last, on top
+    const r = hr[i], can = myTurn() && E.canPlay(S, YOU, i);
+    A.drawCard(ctx, r.x, r.y, r.w, D.byId[id], { cost: E.cost(S, YOU, id), glow: can ? '#7fd0ff' : null });
+  });
+  for (const i of [hov, state.sel && state.sel.k === 'hand' ? state.sel.i : -1]) {
+    if (i < 0 || i === dragI || !me.hand[i]) continue;
+    const r = liftRect(hr[i], i), id = me.hand[i], can = myTurn() && E.canPlay(S, YOU, i);
+    const isSel = state.sel && state.sel.k === 'hand' && state.sel.i === i;
+    A.drawCard(ctx, r.x - 8, r.y - 10, r.w + 16, D.byId[id], { cost: E.cost(S, YOU, id), glow: isSel ? '#ffe14a' : (can ? '#7fd0ff' : null) });
+    if (isSel && myTurn() && !state.targets) {
+      const b = selHandBtns(r);
+      button(b.play, 'PLAY', '#d9682b', can, can, 18);
+      button(b.strip, 'STRIP', '#3aa7e8', E.canStrip(S, YOU), false, 18);
+    }
+  }
+  if (dragI >= 0 && me.hand[dragI]) A.drawCard(ctx, mouse.x - 60, mouse.y - 84, 120, D.byId[me.hand[dragI]], { cost: E.cost(S, YOU, me.hand[dragI]), glow: '#ffe14a' });
+}
+function drawZoom(h) {
+  if (!h || h.kind === 'none' || h.kind === 'btn') return;
+  const S = state.S, g = ctx;
+  g.fillStyle = 'rgba(15,8,4,0.55)'; g.fillRect(0, 0, W, H);
+  const x = 330, y = 110, w = 300;
+  if (h.kind === 'leader') {
+    const p = S.p[h.side], L = D.leaderById[p.leader];
+    A.inkFill(g, () => { g.beginPath(); g.roundRect(x, y, 640, 420, 16); }, A.FACTION[L.f].c, 4);
+    g.drawImage(A.figureCanvas(L.art, false), x + 10, y + 40, 300, 300);
+    A.outlinedText(g, L.name.toUpperCase(), x + 470, y + 50, 40, '#fff3dc', 'center', FONT, A.INK, 6);
+    const lines = [`${L.f === 'RR' ? 'Rust Raiders' : 'Vault Remnant'} · ${L.style}`, `HP ${p.hp}   Armour ${p.armor}`, p.weapon ? `Weapon: ${D.byId[p.weapon.id].name}, ${p.weapon.atk} attack, ${p.weapon.dur} uses` : 'No weapon: a leader attacks only with one.',
+      'Goal: ' + L.goalTxt(tune[L.goalKey]) + ` (${p.goal}/${tune[L.goalKey]})`, 'Power: ' + L.powerTxt, 'Melee weapons hit Survivors only, and the leader takes return fire.'];
+    A.inkFill(g, () => { g.beginPath(); g.roundRect(x + 320, y + 90, 300, 300, 8); }, '#efe3c6', 3);
+    let ty = y + 112; g.font = `bold 15px ${A.BODY}`;
+    for (const l of lines) for (const w2 of A.wrap(g, l, 276)) { body(w2, x + 334, ty, 15, A.INK); ty += 21; }
+    return;
+  }
+  let d, opt = {}, extra = [];
+  if (h.kind === 'hand') { const id = S.p[YOU].hand[h.i]; if (!id) return; d = D.byId[id]; opt.cost = E.cost(S, YOU, id); }
+  else if (h.kind === 'unit') {
+    const u = E.findUnit(S, h.side, h.uid); if (!u) return; d = D.byId[u.id];
+    opt.mutated = u.mutated; opt.stats = { atk: E.effAtk(S, h.side, u), hp: E.effHp(S, h.side, u) - u.dmg, hurt: u.dmg > 0 };
+    if (u.mutPending) extra.push(`Mutating: it becomes ${d.mut.name} (${d.mut.atk}/${d.mut.hp}) at the start of its owner's turn, keeping its damage.`);
+    if (u.sick && !u.rush) extra.push('Played this turn: attacks next turn.');
+  }
+  if (!d) return;
+  A.drawCard(g, x, y, w, d, opt);
+  const kw = d.k === 'S' ? A.keywordsOf(d) : [];
+  const notes = kw.map(k => A.KW_TXT[k]).concat(extra);
+  if (d.k === 'S') notes.push(`${d.type}: +1 damage when attacking ${E.BEATS[d.type]}.`);
+  if (d.mut && !opt.mutated) notes.push(`Next form: ${d.mut.name}, ${d.mut.atk} attack, ${d.mut.hp} health.`);
+  if (d.k === 'W') notes.push('Your leader attacks once a turn with it; each attack uses one.');
+  if (d.k === 'A') notes.push('Armour soaks damage before HP.');
+  if (notes.length) {
+    A.inkFill(g, () => { g.beginPath(); g.roundRect(x + w + 24, y, 330, 40 + notes.length * 62, 10); }, '#efe3c6', 3);
+    let ty = y + 26; g.font = `bold 15px ${A.BODY}`;
+    for (const n of notes) { for (const l of A.wrap(g, n, 300)) { body(l, x + w + 40, ty, 15, A.INK); ty += 20; } ty += 10; }
+  }
+}
+function drawFloats() {
+  const g = ctx;
+  for (const p of state.puffs) {
+    const k = p.t / p.dur, r = (p.big ? 70 : 44) * (0.4 + k);
+    g.save(); g.globalAlpha = 1 - k;
+    A.inkFill(g, () => A.burstPath(g, p.x, p.y, r, r * 0.6, 9, p.t * 2), p.col, 3);
+    g.restore();
+  }
+  for (const f of state.floats) {
+    const k = f.t / f.dur, y = f.y - k * 40, pop = f.t < 0.12 ? 0.6 + f.t / 0.12 * 0.6 : 1.2 - Math.min(0.2, (f.t - 0.12));
+    g.save(); g.globalAlpha = k > 0.75 ? 1 - (k - 0.75) / 0.25 : 1;
+    if (f.burst) { A.inkFill(g, () => A.burstPath(g, f.x, y, f.size * 1.15 * pop, f.size * 0.75 * pop, 10, 0.3), '#e8322b', 3.5); }
+    A.outlinedText(g, f.s, f.x, y + 2, f.size * pop, f.col, 'center', FONT, A.INK, Math.max(3, f.size * 0.2));
+    g.restore();
+  }
+}
+function drawSplash() {
+  const s = state.splash; if (!s) return;
+  const g = ctx, k = Math.min(1, s.t / 0.15), fade = s.t > s.dur - 0.2 ? (s.dur - s.t) / 0.2 : 1;
+  g.save(); g.globalAlpha = Math.max(0, fade);
+  const w = 220 * (0.7 + 0.3 * k), x = 640 - w / 2, y = 304 - w * 0.7;
+  A.inkFill(g, () => A.burstPath(g, 640, 304, w * 0.95, w * 0.75, 14, s.t), s.stripped ? '#3aa7e8' : (s.pi === AI ? '#2f8f9d' : '#d9682b'), 4);
+  A.drawCard(g, x, y, w, D.byId[s.id], {});
+  if (s.stripped) { g.save(); g.translate(640, 304); g.rotate(-0.25); A.outlinedText(g, 'STRIPPED', 0, 0, 52, '#7fd0ff', 'center', FONT, A.INK, 8); g.restore(); }
+  else A.outlinedText(g, s.pi === AI ? 'RIVAL PLAYS' : 'YOU PLAY', 640, y - 22, 26, '#fff3dc', 'center', FONT, A.INK, 5);
+  g.restore();
+}
+function drawBanner() {
+  const b = state.banner; if (!b) return;
+  const g = ctx, k = b.t / b.dur, x = k < 0.15 ? -400 + k / 0.15 * 400 : (k > 0.85 ? (k - 0.85) / 0.15 * 1400 : 0);
+  g.save(); g.translate(x, 0);
+  A.inkFill(g, () => { g.beginPath(); g.moveTo(260, 262); g.lineTo(1040, 248); g.lineTo(1030, 352); g.lineTo(250, 362); g.closePath(); }, b.col, 5);
+  A.hatchRect(g, 700, 250, 340, 110, 'rgba(23,17,13,0.25)', 7);
+  A.outlinedText(g, b.s, 645, b.sub ? 292 : 306, b.s.length > 20 ? 36 : 56, '#fff', 'center', FONT, A.INK, 8);
+  if (b.sub) { g.font = `bold 18px ${A.BODY}`; A.outlinedText(g, b.sub, 645, 332, 18, '#fff3dc', 'center', A.BODY, A.INK, 4); }
+  g.restore();
+}
+function drawPlay() {
+  const S = state.S, g = ctx;
+  g.save();
+  if (state.shake > 0 && !CHEAP) g.translate((rng() - 0.5) * state.shake, (rng() - 0.5) * state.shake);
+  table();
+  drawLeader(AI); drawLeader(YOU);
+  const focusRef = state.targets && state.targets[state.tidx];
+  // units
+  for (const side of [AI, YOU]) {
+    for (const u of S.p[side].board) {
+      const d = state.disp.get(u.uid); if (!d) continue;
+      let r = { x: d.x, y: d.y, w: UNIT_W, h: UNIT_H };
+      if (state.lunge && state.lunge.uid === u.uid && state.lunge.side === side) { const q = lungeOffset(r.x + UNIT_W / 2, r.y + UNIT_H / 2, state.lunge); r = { ...r, x: r.x + q.x, y: r.y + q.y }; }
+      const isSel = state.sel && state.sel.k === 'unit' && state.sel.uid === u.uid;
+      if (isSel) r = { ...r, y: r.y - 10 };
+      const tgt = state.targets && state.targets.some(x => x.side === side && x.uid === u.uid);
+      drawUnit(u, side, r, { ready: side === YOU && myTurn() && E.canAttack(S, YOU, u) && !state.targets, target: tgt, focus: focusRef && E.sameRef(focusRef, { side, uid: u.uid }), sick: side === YOU && u.sick && !u.rush && S.turn === YOU });
+    }
+  }
+  for (const [uid, gh] of state.ghosts) { const d = D.byId[gh.id]; drawUnit({ uid, id: gh.id, name: d.name, type: d.type, atk: d.atk, hp: d.hp, bA: 0, bH: 0, dmg: d.hp, guard: (d.kw || []).includes('guard'), rush: false, mutPending: false }, gh.side, { x: gh.x, y: gh.y, w: UNIT_W, h: UNIT_H }, { alpha: 0.6 }); }
+  // rival intents: dashed arrows
+  if (S.turn === YOU && S.phase === 'play' && !state.targets) {
+    g.save(); g.globalAlpha = 0.72;
+    for (const it of state.intents) {
+      const from = refPos({ side: AI, uid: it.uid }), to = refPos(it.to);
+      const m = arrow(from.x + 20, from.y + 40, to.x + 10, to.y - 20, '#e8322b', true, 4);
+      if (it.bonus) A.outlinedText(g, '+1', m.mx, m.my + 20, 18, '#ffe14a', 'center', FONT, A.INK, 4);
+    }
+    g.restore();
+    if (state.intents.length && !state.banner) A.outlinedText(g, 'Dashed red: what the rival means to attack next turn', 645, 305, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  }
+  // targeting arrow
+  if (state.targets && state.sel) {
+    let from;
+    if (state.sel.k === 'unit') from = refPos({ side: YOU, uid: state.sel.uid });
+    else if (state.sel.k === 'weapon') { const r = LEADER_R(YOU); from = { x: r.x + r.w / 2, y: r.y + 60 }; }
+    else { const hr = handRects()[state.sel.i]; from = hr ? { x: hr.x + HAND_W / 2, y: hr.y - 40 } : { x: 640, y: 560 }; }
+    const h = hitAt(mouse.x, mouse.y);
+    let ref = h && (h.kind === 'unit' || h.kind === 'leader') ? { side: h.side, uid: h.kind === 'leader' ? E.LEADER : h.uid } : null;
+    if (!ref || !state.targets.some(t => E.sameRef(t, ref))) ref = state.targets[state.tidx];
+    const to = refPos(ref);
+    const m = arrow(from.x, from.y, to.x, to.y, '#ffe14a', false, 7);
+    if (state.sel.k === 'unit' && ref && ref.uid !== E.LEADER) {
+      const u = E.findUnit(S, YOU, state.sel.uid), t = E.findUnit(S, AI, ref.uid);
+      const b = E.typeBonus(S, u, t);
+      if (b) { A.inkFill(g, () => A.burstPath(g, m.mx, m.my + 20, 24, 16, 8), '#8fe33a', 3); A.outlinedText(g, `+${b}`, m.mx, m.my + 22, 22, '#fff', 'center', FONT, A.INK, 4); }
+    }
+    A.outlinedText(g, 'Right-click or Esc to cancel', 645, 548, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+  }
+  sidePanel();
+  drawHand();
+  drawFloats();
+  drawSplash();
+  drawBanner();
+  if (state.hint && myTurn()) A.outlinedText(g, state.hint, 645, 528, 18, '#ffe14a', 'center', FONT, A.INK, 4);
+  if (S.turn === AI && S.phase === 'play') A.outlinedText(g, 'Rival is thinking... (F to speed up)', 645, 548, 15, '#fff3dc', 'center', FONT, A.INK, 3);
+  g.restore();
+  if (mouse.zoom) drawZoom(mouse.zoom);
+}
+
+// ---- Title: pick a leader --------------------------------------------------------------------
+const TITLE_CARD = i => ({ x: 70 + i * 290, y: 170, w: 270, h: 380 });
+const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 } };
+function leaderCard(L, r, sel) {
+  const g = ctx, F = A.FACTION[L.f];
+  if (sel) { g.save(); g.shadowColor = '#ffe14a'; g.shadowBlur = 30; A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 18); }, '#ffe14a', 0); g.restore(); }
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, 16); }, F.c, 4);
+  A.hatchRect(g, r.x, r.y, r.w, r.h, 'rgba(23,17,13,0.2)', 8);
+  g.save(); g.beginPath(); g.roundRect(r.x + 10, r.y + 44, r.w - 20, 176, 8); g.clip();
+  const sky = g.createLinearGradient(0, r.y + 44, 0, r.y + 220); sky.addColorStop(0, F.sky[0]); sky.addColorStop(1, F.sky[1]);
+  g.fillStyle = sky; g.fillRect(r.x + 10, r.y + 44, r.w - 20, 176);
+  g.drawImage(A.figureCanvas(L.art, false), r.x + r.w / 2 - 110, r.y + 20, 220, 220);
+  g.restore(); g.strokeStyle = A.INK; g.lineWidth = 3.5; g.beginPath(); g.roundRect(r.x + 10, r.y + 44, r.w - 20, 176, 8); g.stroke();
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 8, r.y + 6, r.w - 16, 34, 6); }, A.INK, 0);
+  A.outlinedText(g, L.name.toUpperCase(), r.x + r.w / 2, r.y + 24, 24, '#fff3dc', 'center', FONT, A.INK, 2);
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 10, r.y + 228, r.w - 20, r.h - 238, 8); }, '#efe3c6', 3);
+  const tagS = `${L.f === 'RR' ? 'RUST RAIDERS' : 'VAULT REMNANT'} · ${L.style.toUpperCase()}`; g.font = `16px ${FONT}`;
+  A.outlinedText(g, tagS, r.x + r.w / 2, r.y + 246, g.measureText(tagS).width > r.w - 30 ? 13 : 16, L.f === 'RR' ? '#d9682b' : '#2f8f9d', 'center', FONT, A.INK, 3);
+  g.font = `bold 14px ${A.BODY}`; let ty = r.y + 272;
+  for (const l of A.wrap(g, 'Goal: ' + L.goalTxt(tune[L.goalKey]), r.w - 40)) { body(l, r.x + 20, ty, 14, A.INK); ty += 18; }
+  ty += 4; g.font = `14px ${A.BODY}`;
+  for (const l of A.wrap(g, 'Power: ' + L.powerTxt, r.w - 40)) { ctx.font = `14px ${A.BODY}`; ctx.fillStyle = '#3a2a1a'; ctx.textAlign = 'left'; ctx.fillText(l, r.x + 20, ty); ty += 18; }
+}
+function logo(y) {
+  const g = ctx;
+  A.inkFill(g, () => A.burstPath(g, 640, y, 300, 230, 18, 0.1), '#d9682b', 5);
+  g.save(); g.translate(640, y); g.scale(1, 0.32); A.inkFill(g, () => A.burstPath(g, 0, 0, 380, 300, 18, 0.1), '#f2c33a', 5); g.restore();
+  g.save(); g.translate(640, y); g.rotate(-0.04);
+  A.outlinedText(g, 'ASHFALL DUEL', 0, 4, 78, '#fff3dc', 'center', FONT, A.INK, 12);
+  g.restore();
+}
+function titleIndex() { return D.leaders.findIndex(l => l.id === chosenLeader); }
+function goDeck() { deckState = { leader: chosenLeader, deck: deckFor(chosenLeader), msg: '' }; scene = 'deck'; }
+
+// ---- Deck builder ------------------------------------------------------------------------------
+let deckState = null;
+const POOL_R = i => ({ x: 24 + (i % 8) * 114, y: 96 + Math.floor(i / 8) * 162, w: 104, h: 146 });
+const DECK_BTN = { ready: { x: 950, y: 610, w: 150, h: 48 }, done: { x: 1110, y: 610, w: 150, h: 48 } };
+function deckPool() { const f = D.leaderById[deckState.leader].f; return D.cards.filter(c => c.f === f); }
+function deckRows() { const counts = {}; deckState.deck.forEach(id => { counts[id] = (counts[id] || 0) + 1; }); return Object.keys(counts).sort((a, b) => D.byId[a].cost - D.byId[b].cost || D.byId[a].name.localeCompare(D.byId[b].name)).map((id, i) => ({ id, n: counts[id], r: { x: 950, y: 108 + i * 30, w: 310, h: 27 } })); }
+function deckAdd(id) {
+  const n = deckState.deck.filter(x => x === id).length;
+  if (deckState.deck.length >= tune.deck_size) { deckState.msg = 'Deck is full: remove a card first'; sfx.nope(); return; }
+  if (n >= tune.max_copies) { deckState.msg = `At most ${tune.max_copies} copies of a card`; sfx.nope(); return; }
+  deckState.deck.push(id); deckState.msg = ''; sfx.click();
+}
+function deckRemove(id) { const i = deckState.deck.indexOf(id); if (i >= 0) { deckState.deck.splice(i, 1); sfx.click(); deckState.msg = ''; } }
+function deckDone() {
+  if (deckState.deck.length !== tune.deck_size) { deckState.msg = `A deck needs exactly ${tune.deck_size} cards`; sfx.nope(); return; }
+  savedDecks[deckState.leader] = deckState.deck.slice(); saveDecks(savedDecks); scene = 'title';
+}
+
+// ---- Scene table ---------------------------------------------------------------------------------
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() {
+      ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+      const list = D.cards.filter(c => c.k === 'S').map(c => ({ name: c.name, art: c.art, f: c.f })).concat(D.leaders.map(l => ({ name: l.name, art: l.art, f: l.f })));
+      list.forEach((c, i) => {
+        const col = i % 9, row = Math.floor(i / 9), x = 14 + col * 140, y = 8 + row * 178;
+        A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(x, y, 130, 168, 10); }, A.FACTION[c.f].c, 3);
+        ctx.drawImage(A.figureCanvas(c.art, false), x + 3, y - 2, 124, 124);
+        ctx.font = `14px ${FONT}`; let s = 15; while (ctx.measureText(c.name).width > 122 && s > 11) { s--; ctx.font = `${s}px ${FONT}`; }
+        A.outlinedText(ctx, c.name.toUpperCase(), x + 65, y + 148, s, '#fff3dc', 'center', FONT, A.INK, 3);
+      });
+    },
+  },
+  title: {
+    update() {
+      for (const m of mouse.q) if (m.t === 'up' && !m.moved) {
+        D.leaders.forEach((L, i) => { if (inside(TITLE_CARD(i), m.x, m.y)) { if (chosenLeader === L.id) startMulligan(); else { chosenLeader = L.id; sfx.click(); } } });
+        if (scene === 'title' && inside(TITLE_BTN.fight, m.x, m.y)) startMulligan();
+        else if (scene === 'title' && inside(TITLE_BTN.deck, m.x, m.y)) goDeck();
+      }
+      mouse.q.length = 0;
+      if (scene !== 'title') return;
+      const i = titleIndex();
+      if (pressed('ArrowRight')) { chosenLeader = D.leaders[(i + 1) % 4].id; sfx.click(); }
+      if (pressed('ArrowLeft')) { chosenLeader = D.leaders[(i + 3) % 4].id; sfx.click(); }
+      if (pressed('KeyD')) goDeck();
+      else if (pressed('Enter') || pressed('Space')) startMulligan();
+    },
+    draw() {
+      ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+      logo(80);
+      A.outlinedText(ctx, 'PICK YOUR LEADER: A WASTELAND CARD DUEL', 640, 150, 20, '#fff3dc', 'center', FONT, A.INK, 4);
+      D.leaders.forEach((L, i) => leaderCard(L, TITLE_CARD(i), L.id === chosenLeader));
+      button(TITLE_BTN.fight, 'FIGHT', '#d9682b', true, true, 36);
+      button(TITLE_BTN.deck, 'EDIT DECK', '#2f8f9d', true, false, 22);
+      A.outlinedText(ctx, 'Enter: fight   D: deck   Arrows: leader', 1070, 632, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+      A.outlinedText(ctx, CONTROLS[0], 640, 686, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+      A.outlinedText(ctx, CONTROLS[1], 640, 706, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+    },
+  },
+  deck: {
+    update() {
+      const rows = deckRows();
+      for (const m of mouse.q) {
+        if (m.t !== 'up' && m.t !== 'right') continue;
+        if (m.t === 'up' && m.moved) continue;
+        deckPool().forEach((c, i) => { if (inside(POOL_R(i), m.x, m.y)) (m.t === 'right' ? deckRemove : deckAdd)(c.id); });
+        rows.forEach(row => { if (inside(row.r, m.x, m.y)) deckRemove(row.id); });
+        if (m.t === 'up' && inside(DECK_BTN.ready, m.x, m.y)) { deckState.deck = D.decks[deckState.leader].slice(); deckState.msg = 'Ready-made deck loaded'; }
+        if (m.t === 'up' && inside(DECK_BTN.done, m.x, m.y)) deckDone();
+      }
+      mouse.q.length = 0;
+      if (mouse.down && !mouse.moved) { mouse.held += STEP; if (mouse.held >= tune.hold_to_read && !mouse.zoom) { const i = deckPool().findIndex((c, j) => inside(POOL_R(j), mouse.dx, mouse.dy)); mouse.zoom = i >= 0 ? { id: deckPool()[i].id } : { kind: 'none' }; } }
+      if (pressed('Escape') || pressed('Enter')) deckDone();
+    },
+    draw() {
+      ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+      const L = D.leaderById[deckState.leader];
+      A.outlinedText(ctx, `${L.name.toUpperCase()}: BUILD YOUR DECK`, 470, 42, 34, '#fff3dc', 'center', FONT, A.INK, 6);
+      A.outlinedText(ctx, 'Click a card to add it · right-click or click a deck row to remove · hold to read', 470, 76, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+      deckPool().forEach((c, i) => {
+        const r = POOL_R(i), n = deckState.deck.filter(x => x === c.id).length;
+        A.drawCard(ctx, r.x, r.y, r.w, c, { dim: n >= tune.max_copies, glow: n ? '#ffe14a' : null });
+        if (n) { A.inkFill(ctx, () => A.burstPath(ctx, r.x + r.w - 6, r.y + 8, 16, 11, 7), '#ffe14a', 2.5); A.outlinedText(ctx, `${n}`, r.x + r.w - 6, r.y + 9, 18, A.INK, 'center', FONT, '#fff', 2); }
+      });
+      A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(940, 60, 330, 540, 12); }, '#efe3c6', 4);
+      const full = deckState.deck.length === tune.deck_size;
+      A.outlinedText(ctx, `DECK ${deckState.deck.length} / ${tune.deck_size}`, 1105, 84, 24, full ? '#3aa040' : '#e8322b', 'center', FONT, A.INK, 4);
+      for (const row of deckRows()) {
+        const c = D.byId[row.id];
+        A.inkFill(ctx, () => A.dropPath(ctx, row.r.x + 14, row.r.y + 14, 9), '#3aa7e8', 2);
+        A.outlinedText(ctx, String(c.cost), row.r.x + 14, row.r.y + 17, 13, '#fff', 'center', FONT, A.INK, 3);
+        body(`${row.n}x  ${c.name}`, row.r.x + 32, row.r.y + 14, 15, A.INK);
+        body(c.k === 'S' ? `${c.atk}/${c.hp} ${c.type}` : (c.k === 'X' ? 'Action' : 'Gear'), row.r.x + 300, row.r.y + 14, 12, '#5a4a3a', 'right');
+      }
+      button(DECK_BTN.ready, 'READY-MADE', '#2f8f9d', true, false, 18);
+      button(DECK_BTN.done, 'DONE', full ? '#3aa040' : '#6a5a4a', full, full, 24);
+      if (deckState.msg) A.outlinedText(ctx, deckState.msg, 470, 610, 18, '#ffe14a', 'center', FONT, A.INK, 4);
+      A.outlinedText(ctx, 'Enter or Esc: save and back', 470, 650, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+      if (mouse.zoom && mouse.zoom.id) { ctx.fillStyle = 'rgba(15,8,4,0.55)'; ctx.fillRect(0, 0, W, H); A.drawCard(ctx, 490, 100, 300, D.byId[mouse.zoom.id], {}); }
+    },
+  },
+  mulligan: {
+    update(dt) {
+      state.coinT += dt;
+      const ready = state.coinT > 1.5, hand = state.S.p[YOU].hand;
+      for (const m of mouse.q) if (m.t === 'up' && !m.moved && ready) {
+        hand.forEach((id, i) => { if (inside(mullRect(i, hand.length), m.x, m.y)) { state.swap.has(i) ? state.swap.delete(i) : state.swap.add(i); sfx.click(); } });
+        if (inside(MULL_BTN, m.x, m.y)) finishMulligan();
+      }
+      mouse.q.length = 0;
+      if (!ready) return;
+      for (let i = 0; i < hand.length; i++) if (pressed('Digit' + (i + 1))) { state.swap.has(i) ? state.swap.delete(i) : state.swap.add(i); }
+      if (pressed('Enter') || pressed('Space')) finishMulligan();
+    },
+    draw() {
+      const S = state.S, t = state.coinT, g = ctx;
+      ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+      const you = D.leaderById[S.p[YOU].leader], ai = D.leaderById[S.p[AI].leader];
+      A.outlinedText(g, `${you.name.toUpperCase()}  VS  ${ai.name.toUpperCase()}`, 640, 50, 40, '#fff3dc', 'center', FONT, A.INK, 7);
+      if (t < 1.5) { // the coin flip
+        const sq = Math.abs(Math.cos(t * 14 * (1 - t / 1.8)));
+        g.save(); g.translate(640, 330 - Math.sin(Math.min(1, t / 1.2) * Math.PI) * 120); g.scale(1, Math.max(0.08, sq));
+        A.inkFill(g, () => { g.beginPath(); g.arc(0, 0, 70, 0, 7); }, '#f2c33a', 5);
+        A.inkFill(g, () => { g.beginPath(); g.arc(0, 0, 50, 0, 7); }, '#d9a020', 3);
+        A.outlinedText(g, 'A', 0, 4, 60, '#fff3dc', 'center', FONT, A.INK, 6);
+        g.restore();
+        A.outlinedText(g, 'COIN FLIP', 640, 560, 30, '#fff3dc', 'center', FONT, A.INK, 5);
+        return;
+      }
+      const first = S.first === YOU;
+      A.outlinedText(g, first ? 'YOU GO FIRST' : 'YOU GO SECOND: +1 CARD AND THE SPARE CANTEEN', 640, 104, first ? 40 : 30, first ? '#f2c33a' : '#7fd0ff', 'center', FONT, A.INK, 6);
+      A.outlinedText(g, 'Click cards to SWAP them, once. Then KEEP.', 640, 146, 20, '#fff3dc', 'center', FONT, A.INK, 4);
+      const hand = S.p[YOU].hand;
+      hand.forEach((id, i) => {
+        const r = mullRect(i, hand.length);
+        A.drawCard(g, r.x, r.y, r.w, D.byId[id], { dim: state.swap.has(i) });
+        if (state.swap.has(i)) { g.save(); g.translate(r.x + r.w / 2, r.y + r.h / 2); g.rotate(-0.3); A.outlinedText(g, 'SWAP', 0, 0, 56, '#e8322b', 'center', FONT, A.INK, 8); g.restore(); }
+      });
+      button(MULL_BTN, state.swap.size ? `SWAP ${state.swap.size} AND GO` : 'KEEP', '#d9682b', true, true, 28);
+      A.outlinedText(g, 'Enter: keep · 1-4: mark a card', 640, 700, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+    },
+  },
+  play: {
+    update(dt) {
+      if (pressed('KeyP')) { scene = 'pause'; return; }
+      state.t += dt;
+      if (state.hint && (mouse.q.length || hit.size)) state.hint = '';
+      playInput(dt);
+      aiStep(dt);
+      stepAnims(dt);
+      if (state.S.phase === 'over' && !busy()) {
+        const S = state.S, me = S.p[YOU];
+        state.results = { winner: S.winner, turns: S.turnNum, dmg: me.stats.dmgLeader, muts: me.stats.mutations, strips: me.stats.strips, kills: me.stats.kills, powered: me.powered };
+        state.gained = S.winner === YOU ? 'VICTORY!' : S.winner === 'draw' ? 'DRAW' : 'DEFEAT';
+        state.score = S.winner === YOU ? 1 : 0;
+        events.push({ type: 'over', winner: S.winner });
+        scene = 'results';
+      }
+    },
+    draw() { drawPlay(); },
+  },
+  pause: {
+    update() { mouse.q.length = 0; if (pressed('KeyP') || pressed('Escape')) scene = 'play'; },
+    draw() { drawPlay(); ctx.fillStyle = 'rgba(15,8,4,0.6)'; ctx.fillRect(0, 0, W, H); ink('PAUSED', W / 2, H / 2 - 20, 72, '#fff3dc', 'center', 10); ink('P to carry on', W / 2, H / 2 + 40, 24, '#fff3dc', 'center', 4); },
+  },
+  results: {
+    update() {
+      for (const m of mouse.q) if (m.t === 'up' && !m.moved) {
+        if (inside(RES_BTN.again, m.x, m.y)) startMulligan();
+        else if (inside(RES_BTN.leader, m.x, m.y)) scene = 'title';
+        else if (inside(RES_BTN.deck, m.x, m.y)) goDeck();
+      }
+      mouse.q.length = 0;
+      if (pressed('Enter') || pressed('KeyR')) startMulligan();
+      else if (pressed('KeyL')) scene = 'title';
+      else if (pressed('KeyD')) goDeck();
+    },
+    draw() {
+      drawPlay();
+      const g = ctx, r = state.results, win = r.winner === YOU;
+      g.fillStyle = 'rgba(15,8,4,0.55)'; g.fillRect(0, 0, W, H);
+      A.inkFill(g, () => A.burstPath(g, 640, 200, 330, 230, 16, 0.2), win ? '#f2c33a' : '#6a2a1a', 6);
+      g.save(); g.translate(640, 200); g.rotate(-0.05); A.outlinedText(g, state.gained, 0, 0, 110, win ? '#fff' : '#e8322b', 'center', FONT, A.INK, 14); g.restore();
+      A.inkFill(g, () => { g.beginPath(); g.roundRect(400, 340, 480, 200, 12); }, '#efe3c6', 4);
+      const lines = [`Turns: ${r.turns}`, `Damage to the rival leader (Armour too): ${r.dmg}`, `Survivors wrecked: ${r.kills}`, `Mutations: ${r.muts}`, `Cards stripped: ${r.strips}`, `Leader goal: ${r.powered ? 'reached, power on' : 'not reached'}`];
+      lines.forEach((l, i) => body(l, 430, 366 + i * 28, 18, A.INK));
+      button(RES_BTN.again, 'REMATCH', '#d9682b', true, true, 28);
+      button(RES_BTN.leader, 'LEADERS', '#2f8f9d', true, false, 22);
+      button(RES_BTN.deck, 'DECK', '#2f8f9d', true, false, 22);
+      A.outlinedText(g, 'Enter: rematch · L: leaders · D: deck', 640, 690, 15, '#fff3dc', 'center', FONT, A.INK, 3);
+    },
+  },
+};
+const MULL_BTN = { x: 520, y: 600, w: 240, h: 64 };
+function mullRect(i, n) { const w = 190, sp = 214; return { x: 640 + (i - (n - 1) / 2) * sp - w / 2, y: 190, w, h: w * 1.4 }; }
+const RES_BTN = { again: { x: 420, y: 570, w: 200, h: 64 }, leader: { x: 640, y: 576, w: 120, h: 52 }, deck: { x: 780, y: 576, w: 100, h: 52 } };
+
+// ---- Loop: fixed step, frame time clamped ---------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+function drawFrame() { ctx.save(); scenes[scene].draw(); ctx.restore(); if (muted) A.outlinedText(ctx, 'MUTED', W - 50, H - 14, 14, '#fff3dc', 'center', FONT, A.INK, 3); }
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+function boot(saved) {
+  reset();
+  scene = params.get('scene') || 'title';
+  if (saved && saved.leader && D.leaderById[saved.leader]) chosenLeader = saved.leader;
+  if (!params.get('scene') && saved && saved.S && saved.S.phase === 'play') { // a reload mid-duel picks the duel up again
+    state = newDuelState(chosenLeader); state.S = { ...saved.S, R: E.rulesFromConfig(CONFIG), ev: [], sim: false };
+    scene = 'play'; refreshIntents();
+  }
+  if (scene === 'play' && state.S.phase === 'mulligan') { E.mulligan(state.S, YOU, []); E.aiMulligan(state.S, AI); drain(); refreshIntents(); }
+  if (scene === 'deck') goDeck();
+  last = clock.now();
+  if (params.get('manual') === '1') drawFrame();
+  else { requestAnimationFrame(frame); setInterval(timer, 50); }
+}
+window.claude?.hot?.snapshot?.(() => ({ leader: chosenLeader, S: scene === 'play' && state && state.S.phase === 'play' && !busy() ? { ...state.S, R: null, ev: [] } : null }));
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>

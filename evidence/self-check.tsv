@@ -1,0 +1,119 @@
+time	2026-12-21 16:46:53
+keep	lines	0	pinned	0
+checklist	L1	unlisted	-	Look: comic-book cel shading in the Borderlands way: thick uneven black ink outlines on every figure and card frame, flat colour fills with one hard-edged shadow tone, hand-hatched ink lines in the shadows, grungy paper texture. Palette: rust orange and sand for Rust Raiders, teal steel and off-white for Vault Remnant, sickly glow green for Mutant marks and Irradiated, black ink and warm dust brown for the table, hot red for damage. Signature detail: big chunky comic damage numbers with ink outlines and a starburst behind them when a hit lands. Every figure drawn, no emoji, no plain circles.	
+checklist	L2	unlisted	-	References: Borderlands (the look only: cel shading, ink outlines, hatching, comic damage numbers). The plan's own combat rules for everything else.	
+checklist	L3	unlisted	-	View: 2D · Camera: static, the table seen from your seat, your side at the bottom.	
+checklist	F1	unlisted	-	Full duel rules: coin flip, 3 vs 4 cards and the Spare Canteen, mulligan, Water 1 to 8, board of 5, hand of 8, fatigue	
+checklist	F2	unlisted	-	Strip for parts once per turn: discard a card for +1 Water next turn, allowed above 8	
+checklist	F3	unlisted	-	Attacking: readiness, Rush (Survivors only), Guard first, melee return fire, leaders don't hit back	
+checklist	F4	unlisted	-	Type triangle (Flesh beats Mutant, Mutant beats Machine, Machine beats Flesh), +1 shown on the targeting arrow	
+checklist	F5	unlisted	-	Mutation: a Survivor that survives one rival turn mutates, with a visible marker; keeps its damage	
+checklist	F6	unlisted	-	Leader Gear: weapon and armour slots, durability, armour soaks damage	
+checklist	F7	unlisted	-	Four leaders with match goals and powers: Warlord Kett, Scrapmother Ilse (Rust Raiders), Overseer Hale, Engineer Sato (Vault Remnant)	
+checklist	F8	unlisted	-	Two factions of about 24 cards (around 48 total) and a ready-made 20-card deck per leader	
+checklist	F9	unlisted	-	Deck builder: swap cards in and out of a 20-card deck, at most 2 copies of a card	
+checklist	F10	unlisted	-	AI opponent: greedy action-by-action with a small beam, one shared board-evaluation function	
+checklist	F11	unlisted	-	Telegraphed intent on AI Survivors; cards resolve one at a time; hold any card to read it large	
+checklist	S1	unlisted	-	Combat rules (Hearthstone-style core) · in the slice	
+checklist	S2	unlisted	-	Mutation in a duel · in the slice	
+checklist	S3	unlisted	-	Strip for parts · in the slice	
+checklist	S4	unlisted	-	Leaders with goals and powers · in the slice	
+checklist	S5	unlisted	-	Gear (melee weapons and armour) · in the slice	
+checklist	S6	unlisted	-	Deck builder · in the slice	
+checklist	S7	unlisted	-	AI opponent · in the slice	
+checklist	M1	unlisted	-	The coin flips and says who goes first.	
+checklist	M2	unlisted	-	You see your opening hand and may swap any cards once.	
+checklist	M3	unlisted	-	Turn 1 gives 1 Water: you play a 1-cost Survivor and it lands with an ink splash.	
+checklist	M4	unlisted	-	The AI plays one; its Survivors show their intended target with a dashed arrow.	
+checklist	M5	unlisted	-	Turn 2 a card in your hand is useless, so you drag it to Scrap for +1 Water next turn.	
+checklist	M6	unlisted	-	On turn 3 your Survivor that lived through the AI's turn mutates: green ink, a new form, bigger numbers.	
+checklist	M7	unlisted	-	That is the hook paying off.	
+checklist	C1	unlisted	-	The AI plays to win from turn 1: it trades well, uses the type triangle and respects Guard.	
+checklist	C2	unlisted	-	Real trouble by turn 4 or 5, when its board threatens your leader.	
+checklist	C3	unlisted	-	A loss ends the duel; Rematch starts a new one at once.	
+checklist	C4	unlisted	-	Your leader goal is the swing: reaching it turns the duel.	
+browser	HeadlessChrome/158.0.0.0
+scene	play	0	title
+scene	play	1	mulligan
+scene	play	125	play
+digits	log	bold 14px "Trebuchet MS", Arial, sans-serif	tabular	0
+digits	log	14px "Trebuchet MS", Arial, sans-serif	tabular	0
+digits	log	26px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+digits	log	14px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+digits	log	30px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+digits	log	bold 11px "Trebuchet MS", Arial, sans-serif	tabular	0
+digits	log	13px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+digits	log	bold 10.5px "Trebuchet MS", Arial, sans-serif	tabular	0
+digits	log	16px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+digits	log	17px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+digits	log	22px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+digits	log	24px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif	tabular	0
+measure	step-time	play	0.020	3.400	500
+lane	play	stop	8.3	276
+uncaught	play	0
+text	play	canvas	47,22,192,36	25.5	17.02	inside	ENGINEER SATO
+text	play	canvas	30,139,62,161	42.0	18.71	inside	20
+text	play	canvas	87,144,98,160	31.5	18.71	inside	2
+text	play	canvas	57,186,181,197	16.5	14.68	inside	GOAL: Play 4 Machines
+text	play	canvas	106,214,131,225	18.0	18.09	inside	1 / 4
+text	play	canvas	33,234,205,245	16.5	8.54	inside	Then: Your Machines get +1 attack
+text	play	canvas	84,246,154,255	16.5	8.54	inside	and +1 health.
+text	play	canvas	48,406,190,420	25.5	17.02	inside	WARLORD KETT
+text	play	canvas	30,523,62,545	42.0	18.71	inside	20
+text	play	canvas	32,570,206,581	16.5	14.68	inside	GOAL: Deal 8 damage to the rival
+text	play	canvas	103,583,136,592	16.5	14.68	inside	leader
+text	play	canvas	106,598,131,609	18.0	18.71	inside	0 / 8
+text	play	canvas	35,618,204,629	16.5	8.54	inside	Then: Your Rush Survivors get +1
+text	play	canvas	102,630,136,639	16.5	8.54	inside	attack.
+text	play	canvas	591,241,690,252	19.5	17.02	inside	PATCH DRONE
+text	play	canvas	577,219,588,235	31.5	18.71	inside	1
+text	play	canvas	693,218,704,234	31.5	18.71	inside	1
+text	play	canvas	605,114,675,125	19.5	11.78	inside	MUTATING
+text	play	canvas	496,299,795,310	18.0	17.02	inside	Dashed red: what the rival means to attack next turn
+text	play	canvas	1073,14,1260,27	24.0	17.02	inside	RIVAL HAND 4   DECK 15
+text	play	canvas	1059,106,1272,117	19.5	17.02	inside	TYPE ADVANTAGE: +1 DAMAGE
+text	play	canvas	1143,127,1189,139	22.5	6.26	inside	FLESH
+text	play	canvas	1198,201,1259,213	22.5	11.78	inside	MUTANT
+text	play	canvas	1070,201,1139,213	22.5	10.15	inside	MACHINE
+text	play	canvas	1146,176,1187,187	18.0	17.02	inside	BEATS
+text	play	canvas	1096,292,1236,313	39.0	18.71	inside	END TURN
+text	play	canvas	1146,321,1186,331	18.0	17.02	inside	SPACE
+text	play	canvas	1117,388,1214,402	24.0	11.02	inside	WATER 2 / 2
+text	play	canvas	1068,451,1265,463	22.5	8.97	inside	SCRAP: STRIP FOR WATER
+text	play	canvas	1091,512,1240,523	18.0	17.02	inside	1 card a turn: +1 next turn
+text	play	canvas	1107,570,1225,583	24.0	17.02	inside	YOUR DECK 15
+text	play	canvas	1123,594,1210,605	18.0	11.41	inside	F: FAST RIVAL
+text	play	canvas	1105,614,1229,625	18.0	11.41	inside	M: MUTE   P: PAUSE
+text	play	canvas	384,572,452,582	17.3	17.12	inside	ROAD HOG
+text	play	canvas	364,577,372,588	19.8	18.71	inside	3
+text	play	canvas	406,651,451,658	14.0	10.15	inside	MACHINE
+text	play	canvas	372,668,446,678	16.5	14.68	inside	Rush Mutates
+text	play	canvas	367,702,374,713	19.8	18.71	inside	3
+text	play	canvas	444,703,451,713	19.8	18.71	inside	4
+text	play	canvas	490,574,582,581	14.0	17.16	inside	WASTELAND RUNT
+text	play	canvas	483,578,490,588	19.8	15.78	inside	1
+text	play	canvas	538,651,569,658	14.0	6.26	inside	FLESH
+text	play	canvas	490,668,564,678	16.5	14.68	inside	Rush Mutates
+text	play	canvas	485,702,492,713	19.8	18.71	inside	2
+text	play	canvas	562,703,569,713	19.8	18.71	inside	1
+text	play	canvas	615,573,693,582	16.5	17.16	inside	RUST RAIDER
+text	play	canvas	601,577,608,588	19.8	18.71	inside	2
+text	play	canvas	656,651,687,658	14.0	6.26	inside	FLESH
+text	play	canvas	608,668,682,678	16.5	14.68	inside	Rush Mutates
+text	play	canvas	603,702,610,713	19.8	18.71	inside	2
+text	play	canvas	680,702,687,713	19.8	18.71	inside	2
+text	play	canvas	741,572,804,582	17.3	17.15	inside	MOLOTOV
+text	play	canvas	719,578,726,588	19.8	15.78	inside	1
+text	play	canvas	768,651,805,658	14.0	15.05	inside	ACTION
+text	play	canvas	745,668,781,678	16.5	14.68	inside	Action
+text	play	canvas	856,572,924,582	17.3	17.12	inside	ROAD HOG
+text	play	canvas	836,577,844,588	19.8	18.71	inside	3
+text	play	canvas	878,651,923,658	14.0	10.15	inside	MACHINE
+text	play	canvas	844,668,918,678	16.5	14.68	inside	Rush Mutates
+text	play	canvas	839,702,846,713	19.8	18.71	inside	3
+text	play	canvas	916,703,923,713	19.8	18.71	inside	4
+text	play	canvas	480,281,807,322	76.5	18.71	inside	YOUR TURN
+screen	play	drawn
+shot	play	prototypes/ashfall-duel/evidence/play.png
+responds	changed	218
+overlap	play	Dashed red: what the rival means to attack next turn	YOUR TURN

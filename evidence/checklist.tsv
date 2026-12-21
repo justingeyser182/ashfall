@@ -1,0 +1,32 @@
+L1	pass	evidence/play.png	Ink outlines, hard shadow with hatching on every figure and frame, paper table, faction palettes, starburst damage numbers (index.html:686, art.js part())
+L2	pass	evidence/figures.png	Borderlands look only: no names, logos or UI taken; rules are the plan's (engine.js)
+L3	pass	evidence/midgame.png	2D static table from your seat, your row and leader at the bottom
+F1	pass	engine.js:44	Coin flip, 3 vs 4 cards and Canteen (engine.js:49), mulligan (54), Water up to 8 (93), board of 5 (191), hand of 8 (124), fatigue (120)
+F2	pass	engine.js:253	Strip once a turn, +1 Water next turn; can push Water above 8
+F3	pass	engine.js:281	Readiness and Rush-to-Survivors (281), Guard first (280), melee return fire (292), leaders don't hit back (289)
+F4	pass	evidence/targeting.png	+1 badge on the targeting arrow, Mutant beats Machine; triangle legend at top right
+F5	pass	evidence/midgame.png	MUTATING marker on Sentry Bot and Scrap Hound; mutation keeps damage (engine.js:111)
+F6	pass	engine.js:307	Weapon slot with uses (Kett shows 2 USES in evidence/midgame.png), Armour soaks first (engine.js:132)
+F7	pass	evidence/figures.png	Kett, Ilse, Hale, Sato with goals and powers; title screen shows each; goal bars in evidence/midgame.png
+F8	pass	cards.js:133	48 cards, 24 per faction, a ready-made 20-card deck per leader
+F9	pass	index.html:812	Deck builder: add, remove, 2-copy and 20-card limits, ready-made reset, saved per leader
+F10	pass	engine.js:377	Beam search over single actions with the shared evaluate() (engine.js:353)
+F11	pass	evidence/zoom.png	Hold to read large; intents as dashed red arrows (evidence/midgame.png); events play one at a time (index.html:242)
+S1	pass	engine.js:286	Combat core with the plan's rules
+S2	pass	evidence/midgame.png	Mutation with marker and next form
+S3	pass	evidence/midgame.png	STRIP button beside the selected card and the Scrap bin
+S4	pass	evidence/midgame.png	Goal bars, POWER ON when reached (evidence/play.png shows Hale powered in a played duel)
+S5	pass	engine.js:307	Melee weapons and Armour
+S6	pass	index.html:812	Deck builder screen
+S7	pass	engine.js:377	AI opponent plays full duels to a result (two scripted duels finished: one win, one loss)
+M1	pass	index.html:180	Coin flip animation, then YOU GO FIRST or SECOND
+M2	pass	index.html:180	Mulligan screen: click cards to SWAP once, then KEEP
+M3	pass	index.html:260	A played Survivor lands with an ink burst
+M4	pass	evidence/midgame.png	Rival Survivor shows its intended target with a dashed arrow
+M5	not_assessed	index.html:384	Drag to the Scrap bin is built (dropCard) but no shot shows a drag; clicking STRIP is shown
+M6	pass	evidence/targeting.png	Mutated forms draw with green ink and new numbers (index.html:461); mutation fires at the owner's turn start (engine.js:99)
+M7	not_assessed	-	A feeling: your play is the test
+C1	pass	engine.js:353	The evaluation scores trades, type bonus and Guard through the real rules; the AI won one of two scripted duels
+C2	not_assessed	-	Difficulty by turn 4 or 5 needs a person's play
+C3	pass	index.html:994	Results screen with REMATCH (Enter)
+C4	not_assessed	-	Whether reaching the goal turns the duel needs play
