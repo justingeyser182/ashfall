@@ -21,3 +21,24 @@ Open `index.html` in a browser. You can also serve the folder with `python3 -m h
 | `brief.md` | The design brief this build follows |
 | `evidence/` | Screenshots and the prototype checklist |
 | `tools/enginesmoke.js` | `node tools/enginesmoke.js .` runs 8 AI-vs-AI duels as a rules check |
+| `tools/balance.js` | `node tools/balance.js . 100` plays 1,200 AI-vs-AI duels (every leader pairing, both seats) and reports win rates. Add `key=value` to try a config change without editing files. |
+
+## Tuning log
+
+**21 Dec 2026, pass 1.** Measured with `tools/balance.js` (AI vs AI, 1,200 duels).
+
+| | Before | After |
+|---|---|---|
+| First player wins | 63% | 51% |
+| Duels over by round 5 | 20% | 12% |
+| Kett / Ilse / Hale / Sato wins | 65 / 60 / 22 / 54% | 57 / 48 / 45 / 50% |
+
+Changes:
+- Leader HP goes from 20 to 25, as the plan suggests if aggro wins too often.
+- The Spare Canteen gives +2 Water instead of +1, to make up for going second.
+- Hale's starter deck was a wall of 1-attack Guards that couldn't win, whoever led it. It now runs Mech Hounds, two Arc Bolts and a Reactor Brute instead of the Patch Drone pair, the Baton, Repair and Fortify.
+- Hale's power adds "Your Guards get +2 attack" (`hale_power_guard_attack`), and her goal drops from 10 to 8.
+- Vault Cadet is now 2/2 instead of 1/2.
+- Sato's goal rises from 4 to 5 Machines.
+
+Still open: Kett sits about 7 points high (a greedy AI favours fast aggro), and Sato beats Hale 65% through the type triangle. Check both with human play before tuning further.

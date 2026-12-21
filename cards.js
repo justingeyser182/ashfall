@@ -60,7 +60,7 @@ window.ASHFALL_DATA = (() => {
       txt: 'Your Survivors get +1 attack.', art: { icon: 'banner' } },
 
     // ---------------- Vault Remnant ----------------
-    { id: 'cadet', name: 'Vault Cadet', f: 'VR', k: 'S', cost: 1, type: 'Flesh', atk: 1, hp: 2,
+    { id: 'cadet', name: 'Vault Cadet', f: 'VR', k: 'S', cost: 1, type: 'Flesh', atk: 2, hp: 2,
       mut: { name: 'Vault Guard', atk: 2, hp: 3 }, art: { body: 'human', head: 'vault', held: 'none', c: VR, c2: '#f2d24a', build: 'thin', size: 0.8 } },
     { id: 'patchdrone', name: 'Patch Drone', f: 'VR', k: 'S', cost: 1, type: 'Machine', atk: 1, hp: 1,
       fx: [{ do: 'armor', n: 2 }], txt: 'Your leader gains 2 Armour.',
@@ -121,7 +121,7 @@ window.ASHFALL_DATA = (() => {
       goalTxt: n => `Strip ${n} cards for parts`, powerTxt: 'Stripping also deals 1 damage to a random enemy.',
       art: { body: 'human', head: 'hood', held: 'bag', c: '#8f4a2a', c2: RR2, build: 'tall', goggles: true } },
     { id: 'hale', name: 'Overseer Hale', f: 'VR', style: 'Control', goal: 'absorb', goalKey: 'hale_goal',
-      goalTxt: n => `Absorb ${n} damage with Armour or Guard`, powerTxt: 'Gain 3 Armour at the start of each turn.',
+      goalTxt: n => `Absorb ${n} damage with Armour or Guard`, powerTxt: 'Gain 3 Armour each turn. Your Guards get +2 attack.',
       art: { body: 'human', head: 'officer', held: 'shield', c: '#1d4f5a', c2: '#f2d24a', build: 'stocky' } },
     { id: 'sato', name: 'Engineer Sato', f: 'VR', style: 'Machines', goal: 'machines', goalKey: 'sato_goal',
       goalTxt: n => `Play ${n} Machines`, powerTxt: 'Your Machines get +1 attack and +1 health.',
@@ -134,8 +134,8 @@ window.ASHFALL_DATA = (() => {
       'scavpup', 'firebug', 'bonecrusher', 'wreckmaw', 'rebar', 'riptear', 'warcry', 'pyroqueen'],
     ilse: [...x2('scrapkid', 'bonepicker', 'grease', 'scavpup', 'gutz', 'junkgolem', 'titan'),
       'firebug', 'bonecrusher', 'loot', 'molotov', 'tyre', 'pyroqueen'],
-    hale: [...x2('cadet', 'patchdrone', 'sentry', 'warden', 'shieldbearer', 'overhand', 'bulwark'),
-      'riotshield', 'repair', 'arcbolt', 'fortify', 'colossus', 'baton'],
+    hale: [...x2('cadet', 'warden', 'sentry', 'shieldbearer', 'mechhound', 'overhand', 'bulwark', 'arcbolt'),
+      'patchdrone', 'riotshield', 'reactor', 'colossus'],
     sato: [...x2('patchdrone', 'spark', 'engineer', 'assembly', 'mechhound', 'archdrone', 'arcwalker'),
       'sentry', 'bulwark', 'colossus', 'requisition', 'arcbolt', 'prod'],
   };

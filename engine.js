@@ -70,6 +70,7 @@ window.AshfallEngine = (() => {
     const L = S.p[side]; let a = u.atk + u.bA;
     if (L.powered && L.leader === 'kett' && u.rush) a += S.R.kett_power_attack;
     if (L.powered && L.leader === 'sato' && u.type === 'Machine') a += S.R.sato_power_stats;
+    if (L.powered && L.leader === 'hale' && u.guard) a += S.R.hale_power_guard_attack;
     return Math.max(0, a);
   }
   function effHp(S, side, u) {

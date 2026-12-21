@@ -586,7 +586,7 @@ function sidePanel() {
   button(BTN.end, mine ? 'END TURN' : 'RIVAL TURN', mine ? (anyMove ? '#d9682b' : '#3aa040') : '#5a4a3a', mine, mine && !anyMove, 28);
   if (mine) A.outlinedText(g, 'SPACE', BTN.end.x + BTN.end.w / 2, BTN.end.y + BTN.end.h - 9, 12, '#fff3dc', 'center', FONT, A.INK, 3);
   // canteen
-  if (me.canteen) button(BTN.canteen, 'SPARE CANTEEN +1', '#3aa7e8', E.canCanteen(S, YOU) && myTurn(), false, 17);
+  if (me.canteen) button(BTN.canteen, 'SPARE CANTEEN +' + tune.canteen_water, '#3aa7e8', E.canCanteen(S, YOU) && myTurn(), false, 17);
   // water
   const wy = 404;
   A.outlinedText(g, `WATER ${me.water} / ${me.maxWater}` + (me.nextBonus ? `   +${me.nextBonus} NEXT` : ''), 1166, wy - 8, 17, '#7fd0ff', 'center', FONT, A.INK, 3.5);

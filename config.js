@@ -8,7 +8,7 @@ window.CONFIG = {
   volume: { value: 0.5, min: 0, max: 1, step: 0.05 },
 
   // ---- Duel rules (Ashfall plan, Combat rules) ----
-  leader_hp: { value: 20, min: 10, max: 40, step: 1 },        // HP each leader starts with (plan: 20, 25 if aggro wins too often)
+  leader_hp: { value: 25, min: 10, max: 40, step: 1 },        // HP each leader starts with (plan: 20; 25 since tuning: 20% of duels ended by round 5)
   deck_size: { value: 20, min: 10, max: 40, step: 1 },        // cards in a deck
   max_copies: { value: 2, min: 1, max: 4, step: 1 },          // copies of one card a deck may hold
   water_max: { value: 8, min: 4, max: 12, step: 1 },          // Water crystals cap
@@ -16,16 +16,17 @@ window.CONFIG = {
   hand_max: { value: 8, min: 5, max: 10, step: 1 },           // cards in hand; a draw into a full hand is lost
   first_draw: { value: 3, min: 2, max: 6, step: 1 },          // opening hand of the player who goes first
   second_draw: { value: 4, min: 2, max: 7, step: 1 },         // opening hand of the second player (plus the Spare Canteen)
-  canteen_water: { value: 1, min: 0, max: 3, step: 1 },       // Water the Spare Canteen gives, once
+  canteen_water: { value: 2, min: 0, max: 3, step: 1 },       // Water the Spare Canteen gives, once (2 since tuning: first player won 63% with 1)
   strip_water: { value: 1, min: 0, max: 3, step: 1 },         // Water next turn from stripping a card
   type_bonus: { value: 1, min: 0, max: 3, step: 1 },          // extra damage attacking the type you beat
 
   // ---- Leader goals and powers ----
   kett_goal: { value: 8, min: 2, max: 20, step: 1 },          // damage to the rival leader
   ilse_goal: { value: 3, min: 1, max: 8, step: 1 },           // cards stripped
-  hale_goal: { value: 10, min: 2, max: 25, step: 1 },         // damage absorbed by Armour or Guard
-  sato_goal: { value: 4, min: 1, max: 10, step: 1 },          // Machines played
+  hale_goal: { value: 8, min: 2, max: 25, step: 1 },         // damage absorbed by Armour or Guard
+  sato_goal: { value: 5, min: 1, max: 10, step: 1 },          // Machines played
   hale_power_armour: { value: 3, min: 1, max: 6, step: 1 },   // Armour Hale gains each turn once powered
+  hale_power_guard_attack: { value: 2, min: 0, max: 4, step: 1 }, // attack Hale's Guard Survivors gain once powered
   ilse_power_damage: { value: 1, min: 1, max: 3, step: 1 },   // damage each strip deals once Ilse is powered
   kett_power_attack: { value: 1, min: 1, max: 3, step: 1 },   // attack Kett's Rush Survivors gain
   sato_power_stats: { value: 1, min: 1, max: 3, step: 1 },    // attack and health Sato's Machines gain
