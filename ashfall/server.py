@@ -458,7 +458,7 @@ class Ashfall:
                         note = f'free {iid}'
                     elif kind == 'card' and (iid in self.by_id or it.get('rarity') in RARITIES):
                         for _ in range(qty):
-                            pool = [c for c in self.cards['cards'] if c['rarity'] == it.get('rarity')]
+                            pool = [c for c in self.cards['cards'] if c['rarity'] == it.get('rarity') and not c.get('sig')]
                             cid = iid if iid in self.by_id else roll_pack(pool, dict(owned), 0, 0, self.rng,
                                                                           size=1, min_rare=0)[0][0]
                             self._grant(cid, owned)
@@ -576,10 +576,11 @@ class Ashfall:
         owned, counts = self.save.collection(), {}
         for cid in cards:
             c = self.by_id.get(cid)
-            if not c or c['f'] != f:
+            if not c or c['f'] != f or c.get('token') or (c.get('sig') and c['sig'] != leader):
                 raise ValueError(f'{cid} is not a card for this leader')
             counts[cid] = counts.get(cid, 0) + 1
-            if counts[cid] > min(MAX_COPIES, owned.get(cid, 0)):
+            have = MAX_COPIES if c.get('sig') else owned.get(cid, 0)  # a leader always has its own signature card
+            if counts[cid] > min(MAX_COPIES, have):
                 raise ValueError(f'You own {owned.get(cid, 0)} {c["name"]}')
         if len(cards) != len(ready):
             raise ValueError(f'A deck needs exactly {len(ready)} cards')
@@ -1299,7 +1300,7 @@ class Ashfall:
             free = st['free_packs'][pack] > 0
             if not free and st['balance'] < price:
                 raise ValueError(f"Not enough caps: {st['balance']} of {price}")
-            pool = [c for c in self.cards['cards'] if not spec['faction'] or c['f'] == faction]
+            pool = [c for c in self.cards['cards'] if not c.get('sig') and (not spec['faction'] or c['f'] == faction)]
             owned = self.save.collection()
             ids, rare_hit, leg_hit = roll_pack(pool, dict(owned), self.save.meta('rare_drought', 0),
                                                self.save.meta('legendary_drought', 0), self.rng, size=spec['size'],

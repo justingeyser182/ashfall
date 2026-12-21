@@ -156,8 +156,10 @@ class CrateTests(unittest.TestCase):
         app = make_app([item(150 * 30, 'a')])
         for _ in range(30):
             app.open_crate('RR')
-        rr = [c['id'] for c in CARDS['cards'] if c['f'] == 'RR']
+        rr = [c['id'] for c in CARDS['cards'] if c['f'] == 'RR' and not c.get('sig')]
         self.assertTrue(all(app.state()['collection'].get(i) == server.MAX_COPIES for i in rr))
+        sigs = [c['id'] for c in CARDS['cards'] if c.get('sig')]
+        self.assertFalse(any(app.state()['collection'].get(i) for i in sigs))  # signature cards never drop
 
     def test_pity_counters_persist_and_reset(self):
         app = make_app([item(150 * 30, 'a')])
@@ -646,6 +648,24 @@ class QuestTests(unittest.TestCase):
         self.assertEqual(len(srcs(app, 'region:0:10')), 1)
         self.assertEqual(app.discount(), 2 * len(towns))
         self.assertLess(app.price('scrap_crate'), price)
+
+
+class SignatureTests(unittest.TestCase):
+    def test_signature_cards_only_for_their_leader(self):
+        app = make_app([])
+        bad = list(CARDS['decks']['kett'][:18]) + ['shuckwhelp', 'shuckwhelp']
+        with self.assertRaises(ValueError):
+            app.save_deck('kett', bad)
+
+    def test_every_boss_deck_is_its_own(self):
+        seen = set()
+        for fid, f in CARDS['foes'].items():
+            if not f['recruit']:
+                continue
+            key = tuple(sorted(f['deck']))
+            self.assertNotIn(key, seen, fid)
+            seen.add(key)
+            self.assertEqual(len(f['deck']), 20, fid)
 
 
 class RecruitTests(unittest.TestCase):

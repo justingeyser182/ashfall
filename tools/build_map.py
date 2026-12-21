@@ -23,7 +23,7 @@ NEIGHBOURS = ('Cambridgeshire', 'Lincolnshire', 'Essex', 'Peterborough')
 REGIONS = [
     # name, lat, lon, tier, weight (bigger = wider), colour, boss
     ('Norwich Ruins', 52.630, 1.297, 1, 0.55, '#c8743a', 'The Iron Bishop'),
-    ('Chet and Waveney', 52.470, 1.450, 1, 1.0, '#9aa63a', 'Hound of the Marsh'),
+    ('Chet and Waveney', 52.470, 1.450, 1, 1.0, '#9aa63a', 'The Hytersprites'),
     ('The Broads', 52.700, 1.580, 2, 1.0, '#3a9aa6', 'The Lantern Man'),
     ('Mid Norfolk', 52.700, 0.980, 2, 1.0, '#b89a3a', 'The Hollow Reeve'),
     ('North Coast', 52.900, 1.150, 3, 1.0, '#5a6ab8', 'Black Shuck'),

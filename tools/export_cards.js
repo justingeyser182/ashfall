@@ -7,7 +7,7 @@ const www = path.resolve(__dirname, '../ashfall/www');
 require(www + '/cards.js');
 const D = window.ASHFALL_DATA;
 const out = {
-  cards: D.cards.map(c => ({ id: c.id, name: c.name, f: c.f, k: c.k, cost: c.cost, rarity: c.rarity })),
+  cards: D.cards.map(c => ({ id: c.id, name: c.name, f: c.f, k: c.k, cost: c.cost, rarity: c.rarity, ...(c.sig ? { sig: c.sig } : {}), ...(c.token ? { token: true } : {}) })),
   decks: D.decks,
   foes: Object.fromEntries(D.foes.map(f => [f.id, { name: f.name, f: f.f, deck: f.deck, recruit: !!f.pwr }])),
 };

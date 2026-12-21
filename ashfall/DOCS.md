@@ -107,16 +107,44 @@ Each week (Monday to Sunday) brings:
   on back roads. Encounters wait 3 days; at most 3 at once.
 - **Renown**: each region counts 1 for every place found, 2 for every encounter won and 3 for every cache.
 - **Region bosses**: at 15 to 30 renown (by tier) the region's boss, from its folklore, will fight: The Iron
-  Bishop, Hound of the Marsh, The Lantern Man, The Hollow Reeve, Black Shuck, The Warren Beast, The Green
+  Bishop, The Hytersprites, The Lantern Man, The Hollow Reeve, Black Shuck, The Warren Beast, The Green
   Children of Woolpit, The Fen Tiger, The Wild Man of Orford and The Dockside King. One try a day; a win pays
   100 + 50 per tier caps and a Relic card (Legendary in tiers 3 and 4).
 - **Region milestones**: 10%, 25%, 50% and 100% of a region's places found pay 50, 100 (and a Rare card), 250
   (Relic) and 500 caps (Legendary).
 - **Recruits**: a region boss joins your leaders once beaten, and a raid boss after 3 wins over it (The
-  Gauntlet after one). Recruits play with their own deck (you can edit it) and their own goal and power, for
-  example Black Shuck: deal 8 damage to the rival leader, then your Survivors deal +2 damage to damaged
-  Survivors. The title screen pages through your leaders 4 at a time. As foes, bosses use the same power
-  once their goal is met.
+  Gauntlet after one). Each is one of a kind, the only one in the game, marked 1 OF 1. A recruit plays with its
+  own deck, which no other leader shares (you can edit it), and its own goal, power and trait. The title screen
+  pages through your leaders 4 at a time.
+- **Signature cards**: each boss has a card only it can play, such as Black Shuck's Shuck Whelp or the
+  Gauntlet's Wall Ball. They never drop from packs: a recruit always has two in its deck builder.
+- **Traits**: every leader has a signature trait, always on, besides its goal and power. As foes, bosses use
+  their trait from the start and their power once their goal is met.
+
+| Leader | Trait |
+|---|---|
+| Warlord Kett | Bloodrush: the first Survivor you play each turn has Rush. |
+| Scrapmother Ilse | Salvage: stripping a card that costs 4 or more draws you a card. |
+| Overseer Hale | Shieldwall: whenever one of your Guards takes damage, you gain 1 Armour. |
+| Engineer Sato | Drone Buddy: you start every duel with a Patch Drone on the board. |
+| The Iron Bishop | Confession: hold 4 or more cards at the start of your turn and you give up your costliest; he gains its cost in Armour. |
+| The Hytersprites | Swarm: no hit deals them more than 2 damage. |
+| The Lantern Man | Lure: every 3rd turn, a rival Survivor with 2 or less health left goes over to his side. |
+| The Hollow Reeve | Tithe: every card after your first each turn costs you 1 HP, and he takes it. |
+| Black Shuck | Omen: each turn he marks your strongest Survivor; unless it attacks that turn, it is wrecked. |
+| The Warren Beast | Burrow: his Survivors costing 2 or less can't be targeted until his next turn, or until they attack. |
+| The Green Children | Twins: her brother starts on the board as a Guard; while he stands both heal 2 a turn, and if he falls her Survivors get +1 attack. |
+| The Fen Tiger | Stalker: every 3rd turn, 3 damage to your strongest Survivor. |
+| The Wild Man of Orford | Tide: every 4th turn, every Survivor on both sides with 2 or less health left is wrecked. |
+| The Dockside King | Customs: every 2nd turn he takes the top card of your deck into his hand. |
+| The Scrap King | Junk Crown: +2 Armour whenever one of his Machines is wrecked. |
+| Mother Rust | Corrode: each turn your Armour rusts away by 2 and your weapon loses a use. |
+| The Warmonger | War Drums: each of your Survivors that could attack and doesn't takes 2 damage. |
+| The Gauntlet | Stations: each of his turns brings the next HYROX station, a rule for both sides until his next turn (SkiErg, Sled Push, Sled Pull, Burpee Broad Jumps, Rowing, Farmers Carry, Sandbag Lunges, Wall Balls). |
+
+- **3D leaders**: every leader is its own 3D model. Drag one on the title screen to turn it; hold it to see it
+  large. In a duel they flinch when hit, light up when powered and fall when beaten, and a boss fight opens with
+  the boss. Without WebGL (or opening `index.html` from a file) the game draws the flat figures instead.
 - Fights use your chosen leader and saved deck, your perks and Stims, and count toward card mastery. They don't
   pay the daily duel caps. Starting a boss or raid fight uses that day's try, even if you leave it.
 

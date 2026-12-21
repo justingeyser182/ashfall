@@ -43,6 +43,8 @@
 <script src="cards.js"></script>
 <script src="engine.js"></script>
 <script src="art.js"></script>
+<script>// the 3D leaders are an ES module, which a page opened from a file can't load: it keeps the flat figures
+if (location.protocol !== 'file:') document.head.appendChild(Object.assign(document.createElement('script'), { type: 'module', src: 'leaders3d.js' }));</script>
 <script>
 'use strict';
 // Ashfall Duel: the screens, input, animation and table. Rules live in engine.js, art in art.js,
@@ -82,6 +84,7 @@ function fit() {
   canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
   canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
   ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = true;
+  if (window.Ashfall3D) Ashfall3D.scale = r;
 }
 addEventListener('resize', fit); fit();
 function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
@@ -215,7 +218,7 @@ function kitLine() { // what your skills and Stims bring to the next duel
   Object.keys(m.stims || {}).forEach(k => out.push(k[0].toUpperCase() + k.slice(1) + ' Stim'));
   return out.length ? 'KIT: ' + out.join(' · ') : '';
 }
-function owned(id) { return live.on ? Math.min(tune.max_copies, live.st.collection[id] || 0) : tune.max_copies; }
+function owned(id) { if (D.byId[id] && D.byId[id].sig) return tune.max_copies; return live.on ? Math.min(tune.max_copies, live.st.collection[id] || 0) : tune.max_copies; }
 async function buyCrate(f) {
   if (live.busy) return;
   live.busy = true; live.msg = ''; live.opened = null;
@@ -253,7 +256,7 @@ async function reportDuel(r) {
 function validDeck(leader, deck) {
   const f = D.leaderById[leader].f, counts = {};
   if (!Array.isArray(deck) || deck.length !== tune.deck_size) return false;
-  for (const id of deck) { const c = D.byId[id]; if (!c || c.f !== f) return false; counts[id] = (counts[id] || 0) + 1; if (counts[id] > owned(id)) return false; }
+  for (const id of deck) { const c = D.byId[id]; if (!c || c.f !== f || c.token || (c.sig && c.sig !== leader)) return false; counts[id] = (counts[id] || 0) + 1; if (counts[id] > owned(id)) return false; }
   return true;
 }
 const readyDeck = leader => (D.decks[leader] || D.leaderById[leader].deck).slice();
@@ -264,6 +267,20 @@ function roster() {
   return D.leaders.concat(ids.map(id => D.leaderById[id]).filter(Boolean));
 }
 const goalN = L => L.goalN || tune[L.goalKey];
+// A leader's figure: its one-of-a-kind 3D model (leaders3d.js) when WebGL is up, else the flat comic figure.
+addEventListener('ashfall3d', () => { Ashfall3D.scale = viewScale * (devicePixelRatio || 1); });
+function leaderFig(L, box, key, o, flat, g = ctx) {
+  const T = window.Ashfall3D;
+  if (T && T.ok && T.has(L.id) && T.draw(g, L.id, box.x, box.y, box.w, box.h, key, o || {})) return true;
+  if (flat) g.drawImage(A.figureCanvas(L.art, false), flat.x, flat.y, flat.w, flat.h);
+  return false;
+}
+const react3d = (key, kind) => { if (window.Ashfall3D) Ashfall3D.react(key, kind); };
+const traitLine = L => (L.trait ? `Trait, ${L.trait.name}: ${L.trait.txt}` : null);
+const STATIONS = [['SKIERG', 'All Survivors get +1 attack'], ['SLED PUSH', 'Both leaders gain 3 Armour'], ['SLED PULL', 'Both sides get +1 Water next turn'],
+  ['BURPEE BROAD JUMPS', 'Survivors played this round have Rush'], ['ROWING', 'Both leaders heal 3'], ['FARMERS CARRY', 'Both sides draw a card'],
+  ['SANDBAG LUNGES', 'All Survivors get -1 attack'], ['WALL BALLS', '1 damage to every Survivor']];
+const titleSpin = {};
 
 // ---- Scenes ---------------------------------------------------------------------------
 let scene, state;
@@ -278,13 +295,14 @@ function newDuelState(leader, fight = null) {
     rival = rivals[Math.floor(rng() * rivals.length)].id; rdeck = D.decks[rival].slice();
   }
   const S = E.newDuel(R, { leader, deck: deckFor(leader), mods: live.on ? live.st.mods : null }, { leader: rival, deck: rdeck, mods: rmods }, Math.floor(rng() * 2147483647));
+  react3d('duel0', 'reset'); react3d('duel1', 'reset');
   return {
     fight, foeHp0: S.p[AI].hp,
     t: 0, S, gained: '', score: 0,
     queue: [], cur: null, curT: 0, curDur: 0,
     floats: [], puffs: [], ghosts: new Map(), disp: new Map(), lunge: null, splash: null, banner: null, shake: 0,
     sel: null, targets: null, tidx: 0, intents: [], aiT: 0.6, fast: false, coinT: 0, swap: new Set(), hint: '',
-    results: null,
+    results: null, reveal: fight && D.leaderById[rival].pwr ? 0 : -1,
   };
 }
 function reset() {
@@ -293,6 +311,25 @@ function reset() {
   state.S.ev.length = 0;
 }
 function startMulligan() { state = newDuelState(chosenLeader); state.S.ev.length = 0; scene = 'mulligan'; sfx.coin(); }
+const REVEAL_T = 3.2;
+// The boss reveal: the camera sweeps round the boss, then its name and trait slam in.
+function drawReveal(L, t) {
+  const g = ctx, F = A.FACTION[L.f];
+  g.fillStyle = 'rgba(23,17,13,0.72)'; g.fillRect(0, 0, W, H);
+  g.save(); g.translate(640, 330); g.rotate(t * 0.15);
+  A.inkFill(g, () => A.burstPath(g, 0, 0, 330 + Math.sin(t * 3) * 8, 250, 16, t * 0.2), F.c, 5); g.restore();
+  leaderFig(L, { x: 340, y: 40, w: 600, h: 520 }, 'reveal', { mirror: true, spin: -2.2 * Math.max(0, 1 - t / 1.6) ** 2, zoom: 1 }, { x: 440, y: 120, w: 400, h: 400 });
+  const k = Math.min(1, Math.max(0, (t - 1.2) / 0.35)), sc = 1 + (1 - k) * 1.5;
+  if (k > 0) {
+    g.save(); g.globalAlpha = k; g.translate(640, 590); g.scale(sc, sc); g.rotate(-0.03);
+    A.outlinedText(g, L.name.toUpperCase(), 0, 0, 54, '#fff3dc', 'center', FONT, A.INK, 9); g.restore();
+    g.globalAlpha = k;
+    if (L.trait) { A.outlinedText(g, L.trait.name.toUpperCase(), 640, 636, 24, '#ffe14a', 'center', FONT, A.INK, 5); g.font = `15px ${A.BODY}`; const lines = A.wrap(g, L.trait.txt, 760); lines.slice(0, 2).forEach((l, i) => body(l, 640, 662 + i * 18, 15, '#fff3dc', 'center')); }
+    A.outlinedText(g, L.style.toUpperCase(), 640, 40, 20, '#fff3dc', 'center', FONT, A.INK, 4);
+    g.globalAlpha = 1;
+  }
+  A.outlinedText(g, 'tap to skip', 1220, 706, 12, '#cfd6d8', 'right', FONT, A.INK, 3);
+}
 function finishMulligan() {
   const S = state.S;
   E.mulligan(S, YOU, [...state.swap]); E.aiMulligan(S, AI);
@@ -378,7 +415,9 @@ function startEvent(ev) {
       const p = refPos({ side: ev.side, uid: ev.uid });
       floatText(p.x + (rng() - 0.5) * 20, p.y - 10, String(ev.n), '#ffe14a', 40, true, 1.1);
       if (ev.abs) floatText(p.x + 40, p.y + 26, `-${ev.abs} ARMOUR`, '#cfd6d8', 18, false, 1.0);
-      state.shake = Math.min(14, 4 + ev.n * 1.5); sfx.hit(ev.n); dur = 0.16; break;
+      state.shake = Math.min(14, 4 + ev.n * 1.5); sfx.hit(ev.n); dur = 0.16;
+      if (ev.uid === E.LEADER) react3d('duel' + ev.side, 'hit');
+      break;
     }
     case 'death': {
       const g = state.ghosts.get(ev.uid); const p = g ? { x: g.x + UNIT_W / 2, y: g.y + UNIT_H / 2 } : refPos({ side: ev.side, uid: ev.uid });
@@ -401,15 +440,29 @@ function startEvent(ev) {
     case 'power': {
       const L = D.leaderById[S.p[ev.pi].leader];
       state.banner = { s: `${L.name.toUpperCase()}: POWER ON`, sub: L.powerTxt, t: 0, dur: 1.8, col: ev.pi === YOU ? '#8fe33a' : '#e8322b' };
-      sfx.power(); dur = 1.2; break;
+      sfx.power(); dur = 1.2; react3d('duel' + ev.pi, 'power'); break;
     }
+    // signature traits
+    case 'omen': { const p = refPos({ side: ev.side, uid: ev.uid }); floatText(p.x, p.y - 50, 'MARKED: ATTACK OR BE WRECKED', '#ff3a1a', 18, false, 1.6); sfx.power(); dur = 0.6; break; }
+    case 'doom': { const p = refPos({ side: ev.side, uid: ev.uid }); floatText(p.x, p.y - 50, 'THE OMEN COMES DUE', '#ff3a1a', 22, true, 1.2); dur = 0.5; break; }
+    case 'confess': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2 + 260, r.y + 80, `CONFESSION: ${D.byId[ev.id].name.toUpperCase()} GIVEN UP`, '#ffd27a', 20, false, 1.6); state.splash = { id: ev.id, pi: ev.pi, t: 0, dur: 0.9, stripped: true }; dur = 0.9; break; }
+    case 'lure': { const p = refPos({ side: ev.side, uid: ev.uid }); floatText(p.x, p.y - 50, 'LURED BY THE LANTERN', '#ffb02a', 22, true, 1.4); state.puffs.push({ x: p.x, y: p.y, t: 0, dur: 0.8, col: '#9affd0', big: true }); dur = 0.8; break; }
+    case 'pounce': { const p = refPos({ side: ev.side, uid: ev.uid }); floatText(p.x, p.y - 50, 'POUNCE!', '#ffe14a', 30, true, 1.1); state.shake = 12; sfx.hit(5); dur = 0.5; break; }
+    case 'tide': { state.banner = { s: 'THE TIDE COMES IN', sub: 'Every Survivor with 2 or less health left is wrecked', t: 0, dur: 1.6, col: '#8fffe0' }; dur = 1.0; break; }
+    case 'customs': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2 + 280, r.y + 60, ev.pi === AI ? 'CUSTOMS SEIZE YOUR TOP CARD' : `SEIZED: ${D.byId[ev.id].name.toUpperCase()}`, '#f2c33a', 20, false, 1.5); dur = 0.5; break; }
+    case 'corrode': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 130, 'RUST: -2 ARMOUR', '#d8742a', 20, false, 1.2); dur = 0.3; break; }
+    case 'tithe': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 60, 'TITHE: -1 HP', '#ff6a1a', 22, false, 1.1); dur = 0.25; break; }
+    case 'salvage': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 80, 'SALVAGE: +1 CARD', '#ffb02a', 20, false, 1.1); dur = 0.2; break; }
+    case 'rage': { state.banner = { s: 'HER BROTHER FALLS', sub: 'The Green Children rage: her Survivors get +1 attack', t: 0, dur: 1.6, col: '#9aff5a' }; dur = 1.0; break; }
+    case 'drums': { const p = refPos({ side: ev.side, uid: ev.uid }); floatText(p.x, p.y - 40, 'WAR DRUMS: 2', '#ff6a2a', 20, false, 1.0); dur = 0.25; break; }
+    case 'station': { const st = STATIONS[ev.n] || ['', '']; state.banner = { s: `STATION ${ev.n + 1}: ${st[0]}`, sub: st[1], t: 0, dur: 1.6, col: '#ffe14a' }; sfx.turn(); dur = 1.0; break; }
     case 'draw': dur = ev.pi === YOU ? 0.08 : 0; if (ev.pi === YOU) sfx.click(); break;
     case 'burn': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2 + 300, r.y + 60, `HAND FULL: ${D.byId[ev.id].name} LOST`, '#e8322b', 20, false, 1.4); dur = 0.5; break; }
     case 'fatigue': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 60, `FATIGUE ${ev.n}`, '#e8322b', 26, true); dur = 0.4; break; }
     case 'equip': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 150, 'ARMED!', '#f2c33a', 26, false); sfx.armor(); dur = 0.2; break; }
     case 'break': { const r = LEADER_R(ev.pi); floatText(r.x + r.w / 2, r.y + 170, 'WEAPON BROKE', '#cfd6d8', 20, false); dur = 0.25; break; }
     case 'canteen': { floatText(BTN.canteen.x + 98, BTN.canteen.y - 4, '+1 WATER', '#7fd0ff', 22, false); sfx.armor(); dur = 0.2; break; }
-    case 'over': dur = 1.0; (ev.winner === YOU ? sfx.win : sfx.lose)(); break;
+    case 'over': dur = 1.0; (ev.winner === YOU ? sfx.win : sfx.lose)(); if (ev.winner !== 'draw') react3d('duel' + (1 - ev.winner), 'defeat'); break;
     default: dur = 0;
   }
   state.cur = ev; state.curT = 0; state.curDur = dur * sp;
@@ -600,6 +653,8 @@ function drawUnit(u, side, r, o = {}) {
     A.outlinedText(g, 'MUTATING', x + w / 2, y - 10, 14, '#8fe33a', 'center', FONT, A.INK, 3);
   }
   if (o.sick) A.outlinedText(g, 'NOT READY', x + w / 2, y + 22, 12, '#cfd6d8', 'center', FONT, A.INK, 3);
+  if (u.burrow) { g.fillStyle = 'rgba(90,60,30,0.45)'; g.beginPath(); g.roundRect(x, y + h * 0.55, w, h * 0.45, 10); g.fill(); A.outlinedText(g, 'BURROWED', x + w / 2, y + h - 14, 13, '#c8a070', 'center', FONT, A.INK, 3); }
+  if (u.omen) { const p2 = 1 + Math.sin(t * 6) * 0.1; A.inkFill(g, () => { g.beginPath(); g.ellipse(x + 16, y + 16, 13 * p2, 9 * p2, 0, 0, 7); }, '#ff3a1a', 2.5); A.inkFill(g, () => { g.beginPath(); g.arc(x + 16, y + 16, 4, 0, 7); }, '#ffe14a', 1.5); A.outlinedText(g, 'DOOMED', x + w / 2, y - 10, 14, '#ff3a1a', 'center', FONT, A.INK, 3); }
   g.restore();
 }
 function drawLeader(side) {
@@ -617,7 +672,8 @@ function drawLeader(side) {
   g.save(); g.beginPath(); g.roundRect(r.x + 8, r.y + 30, r.w - 16, 118, 8); g.clip();
   const sky = g.createLinearGradient(0, r.y + 30, 0, r.y + 148); sky.addColorStop(0, F.sky[0]); sky.addColorStop(1, F.sky[1]);
   g.fillStyle = p.powered ? '#c9f08a' : sky; g.fillRect(r.x + 8, r.y + 30, r.w - 16, 118);
-  g.drawImage(A.figureCanvas(L.art, false), r.x + r.w / 2 - 74, r.y + 8, 148, 148);
+  leaderFig(L, { x: r.x + 8, y: r.y + 30, w: r.w - 16, h: 118 }, 'duel' + side, { mirror: side === AI, hp: Math.max(0, p.hp) / p.maxHp, powered: p.powered }, { x: r.x + r.w / 2 - 74, y: r.y + 8, w: 148, h: 148 });
+  if (L.trait) A.outlinedText(g, L.trait.name.toUpperCase(), r.x + r.w - 14, r.y + 42, 12, '#ffe14a', 'right', FONT, A.INK, 3);
   g.restore(); g.strokeStyle = A.INK; g.lineWidth = 3.5; g.beginPath(); g.roundRect(r.x + 8, r.y + 30, r.w - 16, 118, 8); g.stroke();
   A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 6, r.y + 4, r.w - 12, 26, 6); }, A.INK, 0);
   A.outlinedText(g, L.name.toUpperCase(), r.x + r.w / 2, r.y + 18, 18, '#fff3dc', 'center', FONT, A.INK, 2);
@@ -756,7 +812,7 @@ function zoomFromHit(h) {
     const p = S.p[h.side], L = D.leaderById[p.leader];
     return { leader: L, notes: [`${L.f === 'RR' ? 'Rust Raiders' : 'Vault Remnant'} · ${L.style}`, `HP ${p.hp} of ${p.maxHp}   Armour ${p.armor}`,
       p.weapon ? `Weapon: ${D.byId[p.weapon.id].name}, ${p.weapon.atk} attack, ${p.weapon.dur} uses` : 'No weapon: a leader attacks only with one.',
-      'Goal: ' + L.goalTxt(E.goalNeed(S, h.side)) + ` (${p.goal}/${E.goalNeed(S, h.side)})`, 'Power: ' + L.powerTxt, 'Melee weapons hit Survivors only, and the leader takes return fire.'] };
+      'Goal: ' + L.goalTxt(E.goalNeed(S, h.side)) + ` (${p.goal}/${E.goalNeed(S, h.side)})`, 'Power: ' + L.powerTxt, traitLine(L), 'Melee weapons hit Survivors only, and the leader takes return fire.'].filter(Boolean) };
   }
   let d, opt = {}, extra = [];
   if (h.kind === 'hand') { const id = S.p[YOU].hand[h.i]; if (!id) return null; d = D.byId[id]; opt.cost = E.cost(S, YOU, id); }
@@ -799,7 +855,7 @@ function holdTarget(x, y) {
     return i >= 0 ? cardZoom(D.byId[live.opened.cards[i].id]) : null;
   }
   if (scene === 'styles') return styleTarget(x, y);
-  if (scene === 'title') { const P = rosterPage(), i = P.findIndex((L, j) => inside(TITLE_CARD(j), x, y)); return i >= 0 ? { leader: P[i], notes: ['Goal: ' + P[i].goalTxt(goalN(P[i])), 'Power: ' + P[i].powerTxt].concat(P[i].foe ? [P[i].style.replace('Boss of', 'Was the boss of') + '.'] : []) } : null; }
+  if (scene === 'title') { const P = rosterPage(), i = P.findIndex((L, j) => inside(TITLE_CARD(j), x, y)); return i >= 0 ? { leader: P[i], notes: ['Goal: ' + P[i].goalTxt(goalN(P[i])), 'Power: ' + P[i].powerTxt, traitLine(P[i])].filter(Boolean).concat(P[i].foe ? [P[i].style.replace('Boss of', 'Was the boss of') + '. One of a kind: the only one in the game.'] : []) } : null; }
   return null;
 }
 const zoomEl = document.getElementById('zoom'), zoomCanvas = zoomEl.querySelector('.base'), zoomNotes = zoomEl.querySelector('.notes');
@@ -817,6 +873,7 @@ function zoomFrame() {
   zoomCard.style.setProperty('--sx', tx.toFixed(3)); zoomCard.style.setProperty('--sy', ty.toFixed(3));
   zoomCard.style.setProperty('--gx', (50 + tx * 45).toFixed(1) + '%'); zoomCard.style.setProperty('--gy', (35 + ty * 45).toFixed(1) + '%');
   const z = zoomTilt.z;
+  if (z && z.leader && window.Ashfall3D && Ashfall3D.ok && Ashfall3D.has(z.leader.id)) drawZoomLeader(z.leader, tx);
   if (z && !z.leader) {
     const g = zoomCanvas.getContext('2d'), r = devicePixelRatio || 1;
     g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, zoomTilt.w, zoomTilt.h);
@@ -825,6 +882,16 @@ function zoomFrame() {
   zoomTilt.raf = requestAnimationFrame(zoomFrame);
 }
 const zoomOpen = () => zoomEl.classList.contains('open');
+function drawZoomLeader(L, spin) {
+  const g = zoomCanvas.getContext('2d'), r = devicePixelRatio || 1, w = zoomTilt.w, h = zoomTilt.h;
+  g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(3, 3, w - 6, h - 6, 16); }, A.FACTION[L.f].c, 4);
+  const T = window.Ashfall3D, k0 = T && T.scale;
+  if (T) T.scale = r;
+  leaderFig(L, { x: w * 0.05, y: h * 0.13, w: w * 0.9, h: h * 0.82 }, 'zoom', { spin: spin * 1.4, zoom: 0.95 }, { x: w * 0.08, y: h * 0.12, w: w * 0.84, h: w * 0.84 }, g);
+  if (T) T.scale = k0;
+  A.outlinedText(g, L.name.toUpperCase(), w / 2, h * 0.08, Math.max(18, w * 0.075), '#fff3dc', 'center', FONT, A.INK, 5);
+}
 function openZoom(z) {
   const portrait = innerHeight > innerWidth, notesW = z.notes.length ? Math.min(360, innerWidth * 0.4) : 0;
   // The largest card that leaves room for the notes: beside it in landscape, under it in portrait.
@@ -838,11 +905,8 @@ function openZoom(z) {
   Object.assign(zoomTilt, { z, w, h });
   // the figure on its own raised layer: it stands out of the card as it tilts
   if (!z.leader && z.d.art) { const k = w / 200; pg.drawImage(A.figureCanvas(z.d.art, z.opt && z.opt.mutated), 30 * k, 24 * k, 140 * k, 140 * k); }
-  if (z.leader) {
-    A.inkFill(g, () => { g.beginPath(); g.roundRect(3, 3, w - 6, h - 6, 16); }, A.FACTION[z.leader.f].c, 4);
-    g.drawImage(A.figureCanvas(z.leader.art, false), w * 0.08, h * 0.12, w * 0.84, w * 0.84);
-    A.outlinedText(g, z.leader.name.toUpperCase(), w / 2, h * 0.08, Math.max(18, w * 0.075), '#fff3dc', 'center', FONT, A.INK, 5);
-  } else A.drawCard(g, 0, 0, w, z.d, z.opt);
+  if (z.leader) drawZoomLeader(z.leader, 0);
+  else A.drawCard(g, 0, 0, w, z.d, z.opt);
   zoomNotes.style.display = z.notes.length ? '' : 'none';
   zoomNotes.replaceChildren(...z.notes.map(n => Object.assign(document.createElement('p'), { textContent: n })));
   zoomEl.classList.add('open'); sfx.click();
@@ -959,7 +1023,7 @@ const ROSTER_BTN = { prev: { x: 236, y: 468, w: 56, h: 40 }, next: { x: 628, y: 
 const BOARD = { x: 908, y: 100, w: 352, h: 470 };
 let rosterAt = 0;
 function rosterPage() { const R = roster(); rosterAt = Math.max(0, Math.min(rosterAt, Math.ceil(R.length / 4) - 1)); return R.slice(rosterAt * 4, rosterAt * 4 + 4); }
-function leaderCardAt(L, r, sel) { ctx.save(); ctx.translate(r.x, r.y); ctx.scale(TITLE_K, TITLE_K); leaderCard(L, { x: 0, y: 0, w: 270, h: 380 }, sel); ctx.restore(); }
+function leaderCardAt(L, r, sel) { ctx.save(); ctx.translate(r.x, r.y); ctx.scale(TITLE_K, TITLE_K); leaderCard(L, { x: 0, y: 0, w: 270, h: 380, k: TITLE_K }, sel); ctx.restore(); }
 function boardRows() {
   const b = live.on && live.st.board; if (!b) return [];
   const rows = [], y0 = BOARD.y + 56;
@@ -1023,7 +1087,9 @@ function leaderCard(L, r, sel) {
   g.save(); g.beginPath(); g.roundRect(r.x + 10, r.y + 44, r.w - 20, 176, 8); g.clip();
   const sky = g.createLinearGradient(0, r.y + 44, 0, r.y + 220); sky.addColorStop(0, F.sky[0]); sky.addColorStop(1, F.sky[1]);
   g.fillStyle = sky; g.fillRect(r.x + 10, r.y + 44, r.w - 20, 176);
-  g.drawImage(A.figureCanvas(L.art, false), r.x + r.w / 2 - 110, r.y + 20, 220, 220);
+  leaderFig(L, { x: r.x + 10, y: r.y + 44, w: r.w - 20, h: 176 }, 'card:' + L.id, { spin: (titleSpin[L.id] || 0) + (sel ? Math.sin(performance.now() / 1600) * 0.35 : 0) }, { x: r.x + r.w / 2 - 110, y: r.y + 20, w: 220, h: 220 });
+  if (L.trait) { g.font = `13px ${FONT}`; const tw = g.measureText(L.trait.name.toUpperCase()).width + 18; A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + r.w / 2 - tw / 2, r.y + 196, tw, 20, 6); }, A.INK, 0); A.outlinedText(g, L.trait.name.toUpperCase(), r.x + r.w / 2, r.y + 207, 13, '#ffe14a', 'center', FONT, A.INK, 2); }
+  if (L.foe) { A.inkFill(g, () => A.burstPath(g, r.x + r.w - 40, r.y + 70, 26, 19, 10, 0.2), '#f2c33a', 2.5); A.outlinedText(g, '1 OF 1', r.x + r.w - 40, r.y + 71, 12, '#fff3dc', 'center', FONT, A.INK, 3); }
   g.restore(); g.strokeStyle = A.INK; g.lineWidth = 3.5; g.beginPath(); g.roundRect(r.x + 10, r.y + 44, r.w - 20, 176, 8); g.stroke();
   A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 8, r.y + 6, r.w - 16, 34, 6); }, A.INK, 0);
   const nm = L.name.toUpperCase(); let ns = 24; g.font = `${ns}px ${FONT}`; while (ns > 13 && g.measureText(nm).width > r.w - 26) { ns--; g.font = `${ns}px ${FONT}`; }
@@ -1053,7 +1119,7 @@ function goDeck() { deckState = { leader: chosenLeader, deck: deckFor(chosenLead
 let deckState = null;
 const POOL_R = i => ({ x: 24 + (i % 8) * 114, y: 96 + Math.floor(i / 8) * 162, w: 104, h: 146 });
 const DECK_BTN = { ready: { x: 950, y: 610, w: 150, h: 48 }, done: { x: 1110, y: 610, w: 150, h: 48 } };
-function deckPool() { const f = D.leaderById[deckState.leader].f; return D.cards.filter(c => c.f === f); }
+function deckPool() { const f = D.leaderById[deckState.leader].f; return D.cards.filter(c => c.f === f && !c.token && (!c.sig || c.sig === deckState.leader)); }
 function deckRows() { const counts = {}; deckState.deck.forEach(id => { counts[id] = (counts[id] || 0) + 1; }); return Object.keys(counts).sort((a, b) => D.byId[a].cost - D.byId[b].cost || D.byId[a].name.localeCompare(D.byId[b].name)).map((id, i) => ({ id, n: counts[id], r: { x: 950, y: 108 + i * 30, w: 310, h: 27 } })); }
 function deckAdd(id) {
   const n = deckState.deck.filter(x => x === id).length;
@@ -1462,7 +1528,7 @@ function drawWeek(X) {
 }
 function drawPick(X) {
   const g = ctx, st = wl.st, pk = wl.pick, d = wl.data;
-  const portrait = id => { const F = D.leaderById[id]; if (F) g.drawImage(A.figureCanvas(F.art, false), X + 200, 136, 112, 112); };
+  const portrait = id => { const F = D.leaderById[id]; if (F) leaderFig(F, { x: X + 190, y: 128, w: 132, h: 124 }, 'pick', {}, { x: X + 200, y: 136, w: 112, h: 112 }); };
   let title = '', lines = [], act = null, actOn = false;
   if (pk.t === 'enc') {
     const e = pk.e, R = d.regions[e.region];
@@ -1674,6 +1740,11 @@ const scenes = {
   },
   title: {
     update() {
+      if (mouse.down && mouse.moved) { // drag a leader to turn it round
+        const P = rosterPage(), i = P.findIndex((L, j) => inside(TITLE_CARD(j), mouse.dx, mouse.dy));
+        if (i >= 0) titleSpin[P[i].id] = (titleSpin[P[i].id] || 0) + (mouse.x - (mouse.lx ?? mouse.x)) * 0.025;
+      }
+      mouse.lx = mouse.down ? mouse.x : undefined;
       for (const m of mouse.q) if (m.t === 'up' && !m.moved) {
         rosterPage().forEach((L, i) => { if (inside(TITLE_CARD(i), m.x, m.y)) { if (chosenLeader === L.id) startMulligan(); else { chosenLeader = L.id; sfx.click(); } } });
         if (roster().length > 4 && inside(ROSTER_BTN.prev, m.x, m.y)) { rosterAt = (rosterAt + Math.ceil(roster().length / 4) - 1) % Math.ceil(roster().length / 4); sfx.click(); }
@@ -1817,6 +1888,11 @@ const scenes = {
   },
   mulligan: {
     update(dt) {
+      if (state.reveal >= 0 && state.reveal < REVEAL_T) { // a boss fight opens with the boss
+        state.reveal += dt;
+        if (mouse.q.some(m => m.t === 'up') || pressed('Enter') || pressed('Space')) state.reveal = REVEAL_T;
+        mouse.q.length = 0; return;
+      }
       state.coinT += dt;
       const ready = state.coinT > 1.5, hand = state.S.p[YOU].hand;
       for (const m of mouse.q) if (m.t === 'up' && !m.moved && ready) {
@@ -1831,6 +1907,7 @@ const scenes = {
     draw() {
       const S = state.S, t = state.coinT, g = ctx;
       ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+      if (state.reveal >= 0 && state.reveal < REVEAL_T) { drawReveal(D.leaderById[S.p[AI].leader], state.reveal); return; }
       const you = D.leaderById[S.p[YOU].leader], ai = D.leaderById[S.p[AI].leader];
       A.outlinedText(g, `${you.name.toUpperCase()}  VS  ${ai.name.toUpperCase()}`, 640, 50, 40, '#fff3dc', 'center', FONT, A.INK, 7);
       if (kitLine()) A.outlinedText(g, kitLine(), 640, 172, 14, '#8fe33a', 'center', FONT, A.INK, 3);

@@ -9,3 +9,17 @@
 #   date: 2026-01-31
 #   ships: true               # false for a file only the build uses
 #   placeholder: true         # until it is replaced; leave the line out otherwise
+- path: vendor/three.module.min.js
+  origin: licensed
+  tool: "npm install three@0.170.0, build/three.module.min.js copied unchanged"
+  source: {vendor: "three.js authors", product: "three.js r170", url: "https://www.npmjs.com/package/three"}
+  licence: {id: MIT}
+  date: 2026-12-21
+  ships: true
+- path: vendor/three.LICENSE
+  origin: licensed
+  tool: "copied from the three@0.170.0 npm package"
+  source: {vendor: "three.js authors", product: "three.js r170 licence", url: "https://www.npmjs.com/package/three"}
+  licence: {id: MIT}
+  date: 2026-12-21
+  ships: true

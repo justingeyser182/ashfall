@@ -110,21 +110,64 @@ window.ASHFALL_DATA = (() => {
     { id: 'requisition', name: 'Requisition', f: 'VR', k: 'X', cost: 3, fx: [{ do: 'draw', n: 2 }], txt: 'Draw 2 cards.', art: { icon: 'crate' } },
     { id: 'fortify', name: 'Fortify', f: 'VR', k: 'X', cost: 2, tgt: 'friendlyUnit', fx: [{ do: 'buff', a: 1, h: 3, guard: true, to: 'target' }],
       txt: 'Give a friendly Survivor +1 attack, +3 health and Guard.', art: { icon: 'fort' } },
+
+    // ---------------- Signature cards: one per boss, playable only by that leader, never in packs ----------------
+    { id: 'shuckwhelp', sig: 'blackshuck', name: 'Shuck Whelp', f: 'RR', k: 'S', cost: 2, type: 'Mutant', atk: 3, hp: 2, kw: ['rush'],
+      mut: { name: 'Grave Hound', atk: 4, hp: 3 }, art: { body: 'hound', c: '#1e1c22', c2: '#ff3a1a', size: 0.8 } },
+    { id: 'wisp', sig: 'lanternman', name: "Will-o'-the-Wisp", f: 'RR', k: 'S', cost: 1, type: 'Mutant', atk: 1, hp: 1,
+      fx: [{ do: 'dmg', n: 1, to: 'randomEnemyUnit' }], txt: 'Deal 1 damage to a random enemy Survivor.',
+      mut: { name: 'Corpse Light', atk: 2, hp: 2 }, art: { body: 'orb', c: '#9affd0', c2: '#ffb02a', size: 0.7 } },
+    { id: 'tithecollector', sig: 'hollowreeve', name: 'Tithe Collector', f: 'RR', k: 'S', cost: 3, type: 'Flesh', atk: 2, hp: 3,
+      fx: [{ do: 'draw', n: 1 }], txt: 'Draw a card.',
+      mut: { name: 'Tithe Reeve', atk: 3, hp: 4 }, art: { body: 'human', head: 'hood', held: 'bag', c: '#3a2a22', c2: '#c8743a', build: 'tall' } },
+    { id: 'fairyring', sig: 'hytersprites', name: 'Fairy Ring', f: 'RR', k: 'X', cost: 2, fx: [{ do: 'buff', a: 0, h: 2, to: 'allFriendly' }],
+      txt: 'Your Survivors get +2 health.', art: { icon: 'fort' } },
+    { id: 'burrowrat', sig: 'warrenbeast', name: 'Burrow Rat', f: 'RR', k: 'S', cost: 2, type: 'Mutant', atk: 3, hp: 2,
+      mut: { name: 'Warren Rat', atk: 4, hp: 3 }, art: { body: 'rat', c: '#6a5a4a', c2: '#9aff5a' } },
+    { id: 'reedstalker', sig: 'fentiger', name: 'Reed Stalker', f: 'RR', k: 'S', cost: 4, type: 'Mutant', atk: 5, hp: 3, kw: ['rush'],
+      mut: { name: 'Fen Cat', atk: 6, hp: 4 }, art: { body: 'beast', c: '#c8742a', c2: '#ffe14a', size: 0.85 } },
+    { id: 'fishernet', sig: 'wildman', name: "Fisher's Net", f: 'RR', k: 'X', cost: 2, fx: [{ do: 'dmg', n: 1, to: 'allEnemyUnits' }],
+      txt: 'Deal 1 damage to all enemy Survivors.', art: { icon: 'sack' } },
+    { id: 'rustmite', sig: 'motherrust', name: 'Rust Mite', f: 'RR', k: 'S', cost: 1, type: 'Mutant', atk: 1, hp: 2,
+      onStrip: [{ do: 'buff', a: 1, h: 1, to: 'self' }], txt: 'When you strip a card, this gains +1 attack and +1 health.',
+      mut: { name: 'Rust Broodling', atk: 2, hp: 3 }, art: { body: 'crawler', c: '#8a4a2a', c2: '#ffb02a', size: 0.8 } },
+    { id: 'wardrummer', sig: 'warmonger', name: 'War Drummer', f: 'RR', k: 'S', cost: 3, type: 'Flesh', atk: 2, hp: 3,
+      fx: [{ do: 'buff', a: 1, h: 0, to: 'allFriendly' }], txt: 'Your Survivors get +1 attack.',
+      mut: { name: 'War Chief', atk: 3, hp: 4 }, art: { body: 'human', head: 'horned', held: 'club', c: '#5a2a1a', c2: '#ff6a2a', build: 'stocky' } },
+    { id: 'acolyte', sig: 'ironbishop', name: 'Stone Acolyte', f: 'VR', k: 'S', cost: 3, type: 'Flesh', atk: 2, hp: 5, kw: ['guard'],
+      fx: [{ do: 'armor', n: 2 }], txt: 'Your leader gains 2 Armour.',
+      mut: { name: 'Stone Deacon', atk: 3, hp: 6 }, art: { body: 'human', head: 'hood', held: 'staff', c: '#8a7a6a', c2: '#f2c33a', build: 'stocky' } },
+    { id: 'beanfeast', sig: 'greenchildren', name: 'Bean Feast', f: 'VR', k: 'X', cost: 2, fx: [{ do: 'heal', n: 3 }, { do: 'draw', n: 1 }],
+      txt: 'Heal your leader 3 and draw a card.', art: { icon: 'repair' } },
+    { id: 'craneop', sig: 'docksideking', name: 'Crane Operator', f: 'VR', k: 'S', cost: 4, type: 'Machine', atk: 3, hp: 5,
+      fx: [{ do: 'draw', n: 1 }], txt: 'Draw a card.',
+      mut: { name: 'Gantry Crane', atk: 4, hp: 6 }, art: { body: 'crane', c: '#f2c33a', c2: '#2a3a5a' } },
+    { id: 'carcrusher', sig: 'scrapking', name: 'Car Crusher', f: 'VR', k: 'S', cost: 5, type: 'Machine', atk: 5, hp: 6, kw: ['guard'],
+      mut: { name: 'Compactor', atk: 6, hp: 7 }, art: { body: 'tank', c: '#b8322b', c2: '#d8d8d0' } },
+    { id: 'wallball', sig: 'gauntlet', name: 'Wall Ball', f: 'VR', k: 'X', cost: 1, tgt: 'enemyAny', fx: [{ do: 'dmg', n: 2, to: 'target' }],
+      txt: 'Deal 2 damage to an enemy.', art: { icon: 'bolt' } },
+    // A token: the Green Children's brother, on the board from the start; never in a deck.
+    { id: 'twinchild', sig: 'greenchildren', token: true, name: 'The Brother', f: 'VR', k: 'S', cost: 0, type: 'Flesh', atk: 2, hp: 6, kw: ['guard'],
+      txt: 'While he stands, he and his sister heal 2 each turn.', art: { body: 'human', head: 'hood', held: 'none', c: '#5a4a7a', c2: '#9aff5a', build: 'thin', size: 0.75 } },
   ];
 
   // goal kinds: dmgLeader, strip, absorb, machines. The engine reads the goal size from CONFIG.
   const leaders = [
     { id: 'kett', name: 'Warlord Kett', f: 'RR', style: 'Aggro', goal: 'dmgLeader', goalKey: 'kett_goal',
       goalTxt: n => `Deal ${n} damage to the rival leader`, powerTxt: 'Your Rush Survivors get +1 attack.',
+      trait: { id: 'bloodrush', name: 'Bloodrush', txt: 'The first Survivor you play each turn has Rush.' },
       art: { body: 'hulk', head: 'horned', held: 'blade', c: '#a83d1f', c2: RR2 } },
     { id: 'ilse', name: 'Scrapmother Ilse', f: 'RR', style: 'Discard engine', goal: 'strip', goalKey: 'ilse_goal',
       goalTxt: n => `Strip ${n} cards for parts`, powerTxt: 'Stripping also deals 1 damage to a random enemy.',
+      trait: { id: 'salvage', name: 'Salvage', txt: 'Stripping a card that costs 4 or more draws you a card.' },
       art: { body: 'human', head: 'hood', held: 'bag', c: '#8f4a2a', c2: RR2, build: 'tall', goggles: true } },
     { id: 'hale', name: 'Overseer Hale', f: 'VR', style: 'Control', goal: 'absorb', goalKey: 'hale_goal',
       goalTxt: n => `Absorb ${n} damage with Armour or Guard`, powerTxt: 'Gain 3 Armour each turn. Your Guards get +2 attack.',
+      trait: { id: 'shieldwall', name: 'Shieldwall', txt: 'Whenever one of your Guards takes damage, you gain 1 Armour.' },
       art: { body: 'human', head: 'officer', held: 'shield', c: '#1d4f5a', c2: '#f2d24a', build: 'stocky' } },
     { id: 'sato', name: 'Engineer Sato', f: 'VR', style: 'Machines', goal: 'machines', goalKey: 'sato_goal',
       goalTxt: n => `Play ${n} Machines`, powerTxt: 'Your Machines get +1 attack and +1 health.',
+      trait: { id: 'drone', name: 'Drone Buddy', txt: 'You start every duel with a Patch Drone on the board.' },
       art: { body: 'human', head: 'welder', held: 'wrench', c: '#2f8f9d', c2: '#f2d24a', mecharm: true } },
   ];
 
@@ -144,15 +187,18 @@ window.ASHFALL_DATA = (() => {
   // the server sends its boss rules (extra HP, Armour, Survivors already on the board) with each fight.
   // own: a boss's own goal and powers ({ goal, goalN, goalTxt, powerTxt, pwr }), which it keeps when it joins you.
   const foe = (id, name, f, power, deck, art, txt, own) => {
-    const L = leaders.find(l => l.id === power);
     if (own) return { id, name, f, style: txt, art, foe: true, deck, ...own };
+    const L = leaders.find(l => l.id === power);
     return { id, name, f, power, goal: L.goal, goalKey: L.goalKey, goalTxt: L.goalTxt, powerTxt: L.powerTxt, style: txt, art, foe: true, deck };
   };
   const G = {
     absorb: n => `Absorb ${n} damage with Armour or Guard`, kills: n => `Wreck ${n} enemy Survivors`,
     strip: n => `Strip ${n} cards for parts`, dmg: n => `Deal ${n} damage to the rival leader`, machines: n => `Play ${n} Machines`,
   };
-  const own = (goal, goalN, powerTxt, ...pwr) => ({ goal, goalN, goalTxt: G[goal === 'dmgLeader' ? 'dmg' : goal], powerTxt, pwr });
+  const own = (trait, goal, goalN, powerTxt, ...pwr) => ({ trait, goal, goalN, goalTxt: G[goal === 'dmgLeader' ? 'dmg' : goal], powerTxt, pwr });
+  const T = (id, name, txt) => ({ id, name, txt });
+  // A boss's own deck: 18 of its faction's cards and 2 of its signature card.
+  const bd = (sig, twos, ones) => [...x2(...twos), ...ones, sig, sig];
   const dogs = [...x2('scavpup', 'bonepicker', 'scraphound', 'runt', 'raider', 'whipper', 'molotov', 'riptear'), 'wreckmaw', 'firebug', 'roadhog', 'warcry'];
   const foes = [
     foe('raiders', 'Road Raiders', 'RR', 'kett', 'kett', { body: 'human', head: 'mohawk', held: 'club', c: '#a8502a', c2: RR2 }, 'Encounter'),
@@ -160,20 +206,62 @@ window.ASHFALL_DATA = (() => {
     foe('scavvers', 'Scavver Gang', 'RR', 'ilse', 'ilse', { body: 'human', head: 'gasmask', held: 'bag', c: '#7a6a4a', c2: RR2 }, 'Encounter'),
     foe('drones', 'Rogue Drones', 'VR', 'sato', 'sato', { body: 'drone', c: '#5a6a70', c2: '#7ff0ff' }, 'Encounter'),
     foe('wardens', 'Rogue Wardens', 'VR', 'hale', 'hale', { body: 'human', head: 'officer', held: 'baton', c: '#3a4a5a', c2: '#f2d24a', build: 'stocky' }, 'Encounter'),
-    foe('ironbishop', 'The Iron Bishop', 'VR', 'hale', 'hale', { body: 'golem', c: '#7a6a5a', c2: '#f2c33a' }, 'Boss of Norwich Ruins', own('absorb', 8, 'Each turn, your Guard Survivors gain +1 attack and +1 health.', { t: 'turnBuff', guard: true, a: 1, h: 1 })),
-    foe('marshhound', 'Hound of the Marsh', 'RR', 'kett', dogs, { body: 'hound', spikes: true, c: '#3a4a2a', c2: '#9aff5a' }, 'Boss of Chet and Waveney', own('kills', 3, 'Your Mutants get +1 attack and +1 health.', { t: 'aura', type: 'Mutant', a: 1, h: 1 })),
-    foe('lanternman', 'The Lantern Man', 'RR', 'ilse', 'ilse', { body: 'human', head: 'hood', held: 'torch', c: '#2a3a3a', c2: '#ffb02a', build: 'thin' }, 'Boss of The Broads', own('strip', 3, 'Each turn, 1 damage to the weakest enemy Survivor.', { t: 'turnPing', n: 1 })),
-    foe('hollowreeve', 'The Hollow Reeve', 'RR', 'ilse', 'ilse', { body: 'human', head: 'skull', held: 'staff', c: '#4a3a2a', c2: '#c8743a', build: 'tall' }, 'Boss of Mid Norfolk', own('kills', 3, 'Each enemy Survivor wrecked gives you 1 extra Water next turn.', { t: 'killWater', n: 1 })),
-    foe('blackshuck', 'Black Shuck', 'RR', 'kett', 'kett', { body: 'hound', spikes: true, c: '#1e1c22', c2: '#ff3a1a', size: 1.15 }, 'Boss of the North Coast', own('dmgLeader', 8, 'Your Survivors deal +2 damage to damaged Survivors.', { t: 'hunt', a: 2 })),
-    foe('warrenbeast', 'The Warren Beast', 'RR', 'kett', 'kett', { body: 'rat', c: '#6a5a4a', c2: '#9aff5a', size: 1.2 }, 'Boss of Breckland', own('kills', 3, 'Each turn, a Scav Pup joins you if there is room.', { t: 'turnSummon', id: 'scavpup' })),
-    foe('greenchildren', 'The Green Children of Woolpit', 'VR', 'ilse', 'sato', { body: 'human', head: 'hood', c: '#3a8a3a', c2: '#9aff5a', build: 'thin' }, 'Boss of High Suffolk', own('strip', 3, 'Each turn, your leader heals 2.', { t: 'turnHeal', n: 2 })),
-    foe('fentiger', 'The Fen Tiger', 'RR', 'kett', 'kett', { body: 'beast', c: '#c8742a', c2: '#ffe14a' }, 'Boss of the Fens', own('kills', 4, 'Your Rush Survivors get +1 health.', { t: 'aura', rush: true, h: 1 })),
-    foe('wildman', 'The Wild Man of Orford', 'RR', 'hale', 'kett', { body: 'brute', c: '#5a4a3a', c2: '#8fd0c8' }, 'Boss of the Suffolk Coast', own('kills', 4, 'Your Survivors get +1 health.', { t: 'aura', h: 1 })),
-    foe('docksideking', 'The Dockside King', 'VR', 'sato', 'sato', { body: 'human', head: 'officer', held: 'wrench', c: '#2a3a5a', c2: '#f2c33a', build: 'stocky' }, 'Boss of Ipswich and Stour', own('machines', 5, 'Each turn, 1 extra Water.', { t: 'turnWater', n: 1 })),
-    foe('scrapking', 'The Scrap King', 'VR', 'sato', 'sato', { body: 'colossus', c: '#8a7a5a', c2: '#f2a020' }, 'Raid boss', own('machines', 4, 'Each turn, a Spark Turret joins you if there is room.', { t: 'turnSummon', id: 'spark' })),
-    foe('motherrust', 'Mother Rust', 'RR', 'ilse', 'ilse', { body: 'crawler', c: '#8a4a2a', c2: '#ffb02a' }, 'Raid boss', own('strip', 3, 'Stripping gives a random friendly Survivor +1 attack and +1 health.', { t: 'stripBuff', a: 1, h: 1 })),
-    foe('warmonger', 'The Warmonger', 'RR', 'kett', 'kett', { body: 'tank', c: '#5a2a1a', c2: '#ff6a2a' }, 'Raid boss', own('dmgLeader', 10, 'All your Survivors get +1 attack.', { t: 'aura', a: 1 })),
-    foe('gauntlet', 'The Gauntlet', 'VR', 'hale', 'hale', { body: 'walker', c: '#2a2a2a', c2: '#ffe14a' }, 'Race-day raid boss', own('absorb', 10, 'Each turn, gain 2 Armour. Your Guards get +1 attack.', { t: 'turnArmor', n: 2 }, { t: 'aura', guard: true, a: 1 })),
+    foe('ironbishop', 'The Iron Bishop', 'VR', null, bd('acolyte', ['warden', 'sentry', 'shieldbearer', 'bulwark', 'mechhound', 'fortify'], ['overhand', 'plate', 'colossus', 'repair', 'arcwalker', 'arcbolt']),
+      { body: 'golem', c: '#7a6a5a', c2: '#f2c33a' }, 'Boss of Norwich Ruins',
+      own(T('confession', 'Confession', 'Hold 4 or more cards at the start of your turn and you give up your costliest; he gains its cost in Armour.'),
+        'absorb', 6, 'Each turn, gain 2 Armour and your Guard Survivors gain +1 attack and +1 health.', { t: 'turnBuff', guard: true, a: 1, h: 1 }, { t: 'turnArmor', n: 2 })),
+    foe('hytersprites', 'The Hytersprites', 'RR', null, bd('fairyring', ['scavpup', 'runt', 'bonepicker', 'whipper', 'raider', 'grease', 'roadhog'], ['scraphound', 'firebug', 'molotov', 'wreckmaw']),
+      { body: 'orb', c: '#bff0ff', c2: '#c8322b' }, 'Boss of Chet and Waveney',
+      own(T('swarm', 'Swarm', 'No single body to strike: no hit deals them more than 2 damage.'),
+        'kills', 3, 'Your Mutants get +1 attack and +1 health.', { t: 'aura', type: 'Mutant', a: 1, h: 1 })),
+    foe('lanternman', 'The Lantern Man', 'RR', null, bd('wisp', ['scrapkid', 'grease', 'bonepicker', 'gutz', 'loot', 'molotov'], ['firebug', 'junkgolem', 'tyre', 'titan', 'pyroqueen', 'scavpup']),
+      { body: 'human', head: 'hood', held: 'torch', c: '#2a3a3a', c2: '#ffb02a', build: 'thin' }, 'Boss of The Broads',
+      own(T('lure', 'Lure', 'Every 3rd turn, a rival Survivor with 2 or less health left follows his light to his side.'),
+        'strip', 3, 'Each turn, 1 damage to the weakest enemy Survivor.', { t: 'turnPing', n: 1 })),
+    foe('hollowreeve', 'The Hollow Reeve', 'RR', null, bd('tithecollector', ['raider', 'runt', 'whipper', 'gutz', 'firebug', 'scraphound'], ['roadhog', 'bonecrusher', 'junkgolem', 'buzzsaw', 'pyroqueen', 'loot']),
+      { body: 'human', head: 'skull', held: 'staff', c: '#4a3a2a', c2: '#c8743a', build: 'tall' }, 'Boss of Mid Norfolk',
+      own(T('tithe', 'Tithe', 'Every card the rival plays after their first each turn costs them 1 HP, and he takes it.'),
+        'kills', 3, 'Each enemy Survivor wrecked gives you 1 extra Water next turn.', { t: 'killWater', n: 1 })),
+    foe('blackshuck', 'Black Shuck', 'RR', null, bd('shuckwhelp', ['scraphound', 'raider', 'roadhog', 'whipper', 'molotov', 'riptear'], ['wreckmaw', 'firebug', 'warcry', 'pyroqueen', 'bonecrusher', 'rebar']),
+      { body: 'hound', spikes: true, c: '#1e1c22', c2: '#ff3a1a', size: 1.15 }, 'Boss of the North Coast',
+      own(T('omen', 'Omen', "Each turn he marks the rival's strongest Survivor: unless it attacks that turn, it is wrecked."),
+        'dmgLeader', 6, 'Your Mutants get +1 attack, and your Survivors deal +2 damage to damaged Survivors.', { t: 'hunt', a: 2 }, { t: 'aura', type: 'Mutant', a: 1 })),
+    foe('warrenbeast', 'The Warren Beast', 'RR', null, bd('burrowrat', ['scavpup', 'scraphound', 'bonepicker', 'grease', 'roadhog', 'molotov'], ['wreckmaw', 'gutz', 'riptear', 'rebar', 'firebug', 'bonecrusher']),
+      { body: 'rat', c: '#6a5a4a', c2: '#9aff5a', size: 1.2 }, 'Boss of Breckland',
+      own(T('burrow', 'Burrow', 'His Survivors costing 2 or less arrive underground: they cannot be targeted until his next turn, or until they attack.'),
+        'kills', 4, 'Each turn, a Scav Pup joins you if there is room.', { t: 'turnSummon', id: 'scavpup' })),
+    foe('greenchildren', 'The Green Children of Woolpit', 'VR', null, bd('beanfeast', ['cadet', 'glowrat', 'engineer', 'repair', 'requisition', 'fortify'], ['shieldbearer', 'reactor', 'archdrone', 'warden', 'baton', 'arcbolt']),
+      { body: 'human', head: 'hood', c: '#3a8a3a', c2: '#9aff5a', build: 'thin' }, 'Boss of High Suffolk',
+      own(T('twins', 'Twins', 'Her brother starts on the board as a Guard. While he stands, both heal 2 each turn; if he falls, her Survivors get +1 attack.'),
+        'strip', 3, 'Each turn, your leader heals 2.', { t: 'turnHeal', n: 2 })),
+    foe('fentiger', 'The Fen Tiger', 'RR', null, bd('reedstalker', ['runt', 'raider', 'whipper', 'scraphound', 'grease', 'riptear', 'scavpup'], ['wreckmaw', 'loot', 'molotov', 'tyre']),
+      { body: 'beast', c: '#c8742a', c2: '#ffe14a' }, 'Boss of the Fens',
+      own(T('stalker', 'Stalker', "Every 3rd turn she leaps from the reeds: 3 damage to the rival's strongest Survivor."),
+        'kills', 4, 'Your Rush Survivors get +1 health.', { t: 'aura', rush: true, h: 1 })),
+    foe('wildman', 'The Wild Man of Orford', 'RR', null, bd('fishernet', ['grease', 'gutz', 'junkgolem', 'bonecrusher', 'tyre', 'pauldrons'], ['titan', 'wreckmaw', 'roadhog', 'bonepicker', 'buzzsaw', 'loot']),
+      { body: 'brute', c: '#5a4a3a', c2: '#8fd0c8' }, 'Boss of the Suffolk Coast',
+      own(T('tide', 'Tide', 'Every 4th turn the sea comes in: every Survivor on both sides with 2 or less health left is wrecked.'),
+        'kills', 4, 'Your Survivors get +2 health.', { t: 'aura', h: 2 })),
+    foe('docksideking', 'The Dockside King', 'VR', null, bd('craneop', ['patchdrone', 'spark', 'assembly', 'archdrone', 'mechhound', 'sentry'], ['bulwark', 'arcwalker', 'colossus', 'requisition', 'prod', 'plate']),
+      { body: 'human', head: 'officer', held: 'wrench', c: '#2a3a5a', c2: '#f2c33a', build: 'stocky' }, 'Boss of Ipswich and Stour',
+      own(T('customs', 'Customs', "Every 2nd turn he seizes the top card of the rival's deck into his hand."),
+        'machines', 5, 'Each turn, 1 extra Water.', { t: 'turnWater', n: 1 })),
+    foe('scrapking', 'The Scrap King', 'VR', null, bd('carcrusher', ['spark', 'assembly', 'mechhound', 'bulwark', 'arcwalker', 'engineer'], ['colossus', 'archdrone', 'patchdrone', 'requisition', 'arcbolt', 'sentry']),
+      { body: 'colossus', c: '#8a7a5a', c2: '#f2a020' }, 'Raid boss',
+      own(T('crown', 'Junk Crown', 'Whenever one of his Machines is wrecked, he wears its parts: +2 Armour.'),
+        'machines', 4, 'Each turn, a Spark Turret joins you if there is room.', { t: 'turnSummon', id: 'spark' })),
+    foe('motherrust', 'Mother Rust', 'RR', null, bd('rustmite', ['scrapkid', 'bonepicker', 'grease', 'junkgolem', 'titan', 'loot', 'gutz'], ['pauldrons', 'tyre', 'firebug', 'scavpup']),
+      { body: 'crawler', c: '#8a4a2a', c2: '#ffb02a' }, 'Raid boss',
+      own(T('corrode', 'Corrode', "Each turn the rival's Armour rusts away by 2 and their weapon loses a use."),
+        'strip', 3, 'Stripping gives a random friendly Survivor +1 attack and +1 health.', { t: 'stripBuff', a: 1, h: 1 })),
+    foe('warmonger', 'The Warmonger', 'RR', null, bd('wardrummer', ['raider', 'whipper', 'runt', 'bonecrusher', 'roadhog', 'warcry'], ['pyroqueen', 'wreckmaw', 'scraphound', 'buzzsaw', 'riptear', 'molotov']),
+      { body: 'tank', c: '#5a2a1a', c2: '#ff6a2a' }, 'Raid boss',
+      own(T('drums', 'War Drums', 'Every rival Survivor that could attack and does not takes 2 damage at the end of its turn.'),
+        'dmgLeader', 8, 'All your Survivors get +1 attack.', { t: 'aura', a: 1 })),
+    foe('gauntlet', 'The Gauntlet', 'VR', null, bd('wallball', ['sentry', 'shieldbearer', 'overhand', 'mechhound', 'arcbolt', 'arcwalker'], ['bulwark', 'colossus', 'reactor', 'requisition', 'repair', 'plate']),
+      { body: 'walker', c: '#2a2a2a', c2: '#ffe14a' }, 'Race-day raid boss',
+      own(T('stations', 'Stations', 'Each of his turns brings the next HYROX station, a rule for both sides until his next turn: SkiErg, Sled Push, Sled Pull, Burpee Broad Jumps, Rowing, Farmers Carry, Sandbag Lunges, Wall Balls.'),
+        'absorb', 8, 'Each turn, gain 2 Armour. Your Guards get +1 attack.', { t: 'turnArmor', n: 2 }, { t: 'aura', guard: true, a: 1 })),
   ];
   foes.forEach(F => { if (typeof F.deck === 'string') F.deck = decks[F.deck]; });
 
@@ -184,7 +272,7 @@ window.ASHFALL_DATA = (() => {
     bonecrusher: 'rare', junkgolem: 'rare', buzzsaw: 'rare', pauldrons: 'rare', warcry: 'rare',
     bulwark: 'rare', overhand: 'rare', plate: 'rare', requisition: 'rare', archdrone: 'rare',
   };
-  cards.forEach(c => { c.rarity = RARITY[c.id] || (c.cost <= 1 ? 'scrap' : 'salvage'); });
+  cards.forEach(c => { c.rarity = c.sig ? 'signature' : RARITY[c.id] || (c.cost <= 1 ? 'scrap' : 'salvage'); });
 
   const byId = {};
   cards.forEach(c => { byId[c.id] = c; });

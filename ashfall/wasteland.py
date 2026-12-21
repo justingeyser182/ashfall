@@ -381,16 +381,16 @@ def encounter_caps(tier):
 
 # Region bosses: the foe id (cards.js foes), boss rules, and what renown unlocks them.
 BOSSES = {
-    0: ('ironbishop', {'bonusHp': 5, 'armor': 3}),
-    1: ('marshhound', {'bonusHp': 10, 'armor': 4}),
+    0: ('ironbishop', {'bonusHp': 9, 'armor': 3}),
+    1: ('hytersprites', {'bonusHp': 9, 'armor': 4}),
     2: ('lanternman', {'bonusHp': 8, 'armor': 3}),
-    3: ('hollowreeve', {'bonusHp': 10, 'armor': 3}),
-    4: ('blackshuck', {'bonusHp': 10, 'armor': 3}),
-    5: ('warrenbeast', {'bonusHp': 10, 'armor': 4}),
+    3: ('hollowreeve', {'bonusHp': 5, 'armor': 2}),
+    4: ('blackshuck', {'bonusHp': 14, 'armor': 4}),
+    5: ('warrenbeast', {'bonusHp': 7, 'armor': 3}),
     6: ('greenchildren', {'bonusHp': 16, 'armor': 5}),
     7: ('fentiger', {'bonusHp': 12, 'armor': 4, 'ironWill': True}),
-    8: ('wildman', {'bonusHp': 14, 'armor': 5, 'ironWill': True}),
-    9: ('docksideking', {'bonusHp': 14, 'armor': 5}),
+    8: ('wildman', {'bonusHp': 16, 'armor': 5, 'ironWill': True}),
+    9: ('docksideking', {'bonusHp': 11, 'armor': 4}),
 }
 
 
