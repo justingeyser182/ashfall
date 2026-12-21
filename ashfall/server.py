@@ -92,12 +92,27 @@ def parse_ledger(items):
     return out
 
 
+def supervisor_token():
+    """The Supervisor's API token. s6-overlay starts the server with a cleaned environment, so when the
+    variable is missing, read the copy s6 keeps of the container's environment."""
+    tok = os.environ.get('SUPERVISOR_TOKEN', '')
+    if not tok:
+        try:
+            with open('/run/s6/container_environment/SUPERVISOR_TOKEN', encoding='utf-8') as f:
+                tok = f.read().strip()
+        except OSError:
+            pass
+    if not tok:
+        print('Warning: no SUPERVISOR_TOKEN; Home Assistant calls will fail', file=sys.stderr, flush=True)
+    return tok
+
+
 class HomeAssistant:
     """The two calls the App makes to Home Assistant, through the Supervisor's Core API proxy."""
 
     def __init__(self, api=HA_API, token=None, timeout=10):
         self.api = api.rstrip('/')
-        self.token = token if token is not None else os.environ.get('SUPERVISOR_TOKEN', '')
+        self.token = token if token is not None else supervisor_token()
         self.timeout = timeout
 
     def _post(self, path, body):
