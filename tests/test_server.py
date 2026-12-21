@@ -205,6 +205,18 @@ class PackTests(unittest.TestCase):
         self.assertGreater(scrapper.state()['scrap_parts'], plain.state()['scrap_parts'])
 
 
+class RefundTests(unittest.TestCase):
+    def test_refund_keeps_cards_and_restores_balance(self):
+        app = make_app([item(500, 'a')])
+        app.open_crate('RR')
+        cards = sum(app.state()['collection'].values())
+        st = app.refund_spending()
+        self.assertEqual((st['balance'], st['spent'], sum(st['collection'].values())), (500, 0, cards))
+        with self.assertRaises(ValueError):
+            app.refund_spending()
+        self.assertEqual(app.open_crate('VR')['state']['balance'], 350)
+
+
 class DropTests(unittest.TestCase):
     def test_drops_are_claimed_once(self):
         app = make_app([drop('gym:1', [{'type': 'stim', 'id': 'endurance-stim', 'qty': 1},

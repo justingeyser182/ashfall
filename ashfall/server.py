@@ -528,6 +528,18 @@ class Ashfall:
         mods['stims'] = {k: True for k, v in stims.items() if v['active'] > 0}
         return mods
 
+    def refund_spending(self):
+        """Give back every cap spent in the App, keeping the cards. Adds one negative 'refund' spend, so the
+        purchase history stays readable."""
+        with self.lock:
+            spent = self.save.spent()
+            if spent <= 0:
+                raise ValueError('Nothing to refund')
+            with self.save.db:
+                self.save.db.execute('INSERT INTO spends (ts, kind, caps, detail) VALUES (?, ?, ?, ?)',
+                                     (now_iso(), 'refund', -spent, json.dumps({'refunded': spent})))
+        return self.state()
+
     # -- packs --------------------------------------------------------------------------------------------
     def open_pack(self, pack, faction=None):
         spec = PACKS.get(pack)
@@ -671,6 +683,7 @@ def make_handler(app, www=WWW):
                 '/api/pack': lambda: app.open_pack(str(body.get('pack')), body.get('faction')),
                 '/api/skill': lambda: app.unlock(str(body.get('skill'))),
                 '/api/respec': app.respec,
+                '/api/admin/refund_spending': app.refund_spending,  # not in the game UI
                 '/api/stim': lambda: app.use_stim(str(body.get('kind'))),
                 '/api/deck': lambda: app.save_deck(str(body.get('leader')), body.get('cards')),
                 '/api/duel': lambda: app.duel_result(bool(body.get('won')), str(body.get('leader', ''))[:20],
