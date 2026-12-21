@@ -1,6 +1,6 @@
 // PROTOTYPE - NOT FOR PRODUCTION
 global.window = {};
-const dir = require('path').resolve(process.argv[2] || '.');
+const dir = require('path').resolve(process.argv[2] || 'ashfall/www');
 require(dir + '/cards.js'); require(dir + '/config.js');
 require(dir + '/engine.js');
 const E = window.AshfallEngine, D = window.ASHFALL_DATA, R = E.rulesFromConfig(window.CONFIG);

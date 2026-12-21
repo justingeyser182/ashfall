@@ -150,10 +150,40 @@ let chosenLeader = 'kett';
 function loadDecks() { try { return JSON.parse(localStorage.getItem('ashfall.decks') || '{}'); } catch (e) { return {}; } }
 function saveDecks(d) { try { localStorage.setItem('ashfall.decks', JSON.stringify(d)); } catch (e) { /* private mode */ } }
 let savedDecks = loadDecks();
+
+// ---- Home Assistant App link (server.py). Opened as a plain file or artifact, every card is unlocked. ----
+const live = { on: false, st: null, busy: false, msg: '', opened: null };
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+async function liveRefresh() {
+  if (!/^https?:$/.test(location.protocol) || params.get('offline') === '1') return;
+  try { live.st = await api('api/state'); live.on = true; } catch (e) { live.msg = live.on ? `Home Assistant: ${e.message}` : ''; }
+}
+function owned(id) { return live.on ? Math.min(tune.max_copies, live.st.collection[id] || 0) : tune.max_copies; }
+async function buyCrate(f) {
+  if (live.busy) return;
+  live.busy = true; live.msg = ''; live.opened = null;
+  try { const r = await api('api/crate', { faction: f }); live.st = r.state; live.opened = { cards: r.cards, t: 0, parts: r.scrap_parts }; sfx.power(); }
+  catch (e) { live.msg = e.message; sfx.nope(); }
+  live.busy = false;
+}
+async function reportDuel(r) {
+  if (!live.on) return;
+  state.capsMsg = 'Checking the ledger...';
+  try {
+    const res = await api('api/duel', { won: r.winner === YOU, leader: state.S.p[YOU].leader, rival: state.S.p[AI].leader, turns: r.turns });
+    live.st = res.state;
+    state.capsMsg = res.caps ? `+${res.caps} CAPS: first win today, added to the ledger` : r.winner === YOU ? 'Today\'s duel caps are already claimed' : '';
+  } catch (e) { state.capsMsg = `Not recorded: ${e.message}`; }
+}
 function validDeck(leader, deck) {
   const f = D.leaderById[leader].f, counts = {};
   if (!Array.isArray(deck) || deck.length !== tune.deck_size) return false;
-  for (const id of deck) { const c = D.byId[id]; if (!c || c.f !== f) return false; counts[id] = (counts[id] || 0) + 1; if (counts[id] > tune.max_copies) return false; }
+  for (const id of deck) { const c = D.byId[id]; if (!c || c.f !== f) return false; counts[id] = (counts[id] || 0) + 1; if (counts[id] > owned(id)) return false; }
   return true;
 }
 function deckFor(leader) { const d = savedDecks[leader]; return validDeck(leader, d) ? d.slice() : D.decks[leader].slice(); }
@@ -772,7 +802,7 @@ function drawPlay() {
 
 // ---- Title: pick a leader --------------------------------------------------------------------
 const TITLE_CARD = i => ({ x: 70 + i * 290, y: 170, w: 270, h: 380 });
-const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 } };
+const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 }, shop: { x: 896, y: 606, w: 130, h: 54 } };
 function leaderCard(L, r, sel) {
   const g = ctx, F = A.FACTION[L.f];
   if (sel) { g.save(); g.shadowColor = '#ffe14a'; g.shadowBlur = 30; A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 18); }, '#ffe14a', 0); g.restore(); }
@@ -814,12 +844,64 @@ function deckAdd(id) {
   const n = deckState.deck.filter(x => x === id).length;
   if (deckState.deck.length >= tune.deck_size) { deckState.msg = 'Deck is full: remove a card first'; sfx.nope(); return; }
   if (n >= tune.max_copies) { deckState.msg = `At most ${tune.max_copies} copies of a card`; sfx.nope(); return; }
+  if (n >= owned(id)) { deckState.msg = owned(id) ? `You own ${owned(id)} of these: open a Scrap Crate for more` : 'Not in your collection yet: open a Scrap Crate'; sfx.nope(); return; }
   deckState.deck.push(id); deckState.msg = ''; sfx.click();
 }
 function deckRemove(id) { const i = deckState.deck.indexOf(id); if (i >= 0) { deckState.deck.splice(i, 1); sfx.click(); deckState.msg = ''; } }
 function deckDone() {
   if (deckState.deck.length !== tune.deck_size) { deckState.msg = `A deck needs exactly ${tune.deck_size} cards`; sfx.nope(); return; }
   savedDecks[deckState.leader] = deckState.deck.slice(); saveDecks(savedDecks); scene = 'title';
+}
+
+// ---- Shop (App only) -------------------------------------------------------------------------------
+const SHOP_BTN = { RR: { x: 120, y: 470, w: 300, h: 64 }, VR: { x: 460, y: 470, w: 300, h: 64 }, back: { x: 40, y: 640, w: 150, h: 52 } };
+function goShop() { live.opened = null; live.msg = ''; scene = 'shop'; liveRefresh(); }
+function capsBadge() {
+  const b = live.st.balance;
+  A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(1060, 14, 206, 58, 10); }, '#f2c33a', 4);
+  A.outlinedText(ctx, `${b.toLocaleString('en-GB')} CAPS`, 1163, 46, 28, '#fff', 'center', FONT, A.INK, 5);
+}
+const RARITY_COL = { scrap: '#8a7a68', salvage: '#3aa040', rare: '#3aa7e8', relic: '#a04ad9', legendary: '#f2a020' };
+function drawShop() {
+  ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+  A.outlinedText(ctx, 'THE SCRAP SHOP', 440, 52, 44, '#fff3dc', 'center', FONT, A.INK, 8);
+  capsBadge();
+  const st = live.st, price = st.prices.scrap_crate, can = st.balance >= price && !live.busy;
+  A.outlinedText(ctx, `Scrap Crate: 5 cards from one faction for ${price} caps`, 440, 96, 20, '#fff3dc', 'center', FONT, A.INK, 4);
+  A.outlinedText(ctx, `Rare or better guaranteed within ${st.pity.rare_in} crate${st.pity.rare_in > 1 ? 's' : ''} · Legendary within ${st.pity.legendary_in}`, 440, 124, 15, '#fff3dc', 'center', FONT, A.INK, 3);
+  const op = live.opened;
+  if (op) {
+    op.cards.forEach((c, i) => {
+      const show = op.t > 0.35 * i, x = 40 + i * 166, y = 160;
+      if (!show) { A.drawCard(ctx, x, y, 150, D.byId[c.id], { back: true }); return; }
+      A.drawCard(ctx, x, y, 150, D.byId[c.id], { glow: RARITY_COL[c.rarity] });
+      A.outlinedText(ctx, c.rarity.toUpperCase(), x + 75, y + 226, 16, RARITY_COL[c.rarity], 'center', FONT, A.INK, 4);
+      if (c.new || c.scrap) { ctx.save(); ctx.translate(x + 75, y + 100); ctx.rotate(-0.25); A.outlinedText(ctx, c.new ? 'NEW!' : `+${c.scrap} PARTS`, 0, 0, c.new ? 40 : 24, c.new ? '#ffe14a' : '#cfc3ad', 'center', FONT, A.INK, 6); ctx.restore(); }
+    });
+  } else {
+    A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(120, 170, 640, 270, 14); }, '#efe3c6', 4);
+    const lines = [`Collection: ${Object.values(st.collection).reduce((a, b) => a + b, 0)} cards`, `Crates opened: ${st.packs_opened}`, `Scrap Parts: ${st.scrap_parts}`,
+      `Caps from the ledger: ${st.earned.toLocaleString('en-GB')} · spent here: ${st.spent.toLocaleString('en-GB')}`,
+      st.duel_caps.amount ? (st.duel_caps.claimed_today ? 'Today\'s duel caps: claimed' : `First duel win today pays ${st.duel_caps.amount} caps`) : ''];
+    lines.forEach((l, i) => body(l, 150, 210 + i * 40, 20, A.INK));
+  }
+  button(SHOP_BTN.RR, `RUST RAIDERS CRATE`, '#d9682b', can, can, 22);
+  button(SHOP_BTN.VR, `VAULT REMNANT CRATE`, '#2f8f9d', can, false, 22);
+  if (live.busy) A.outlinedText(ctx, 'Opening...', 440, 572, 20, '#ffe14a', 'center', FONT, A.INK, 4);
+  else if (live.msg) A.outlinedText(ctx, live.msg, 440, 572, 18, '#ffe14a', 'center', FONT, A.INK, 4);
+  else if (st.balance < price) A.outlinedText(ctx, `Need ${price - st.balance} more caps: follow Marcus's plan or win today's duel`, 440, 572, 18, '#ffe14a', 'center', FONT, A.INK, 4);
+  button(SHOP_BTN.back, 'BACK', '#6a5a4a', true, false, 22);
+  A.outlinedText(ctx, '1: Rust Raiders crate · 2: Vault Remnant crate · Esc: back', 640, 700, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+  // the ledger, newest first
+  A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(880, 96, 386, 520, 12); }, '#efe3c6', 4);
+  A.outlinedText(ctx, 'LEDGER', 1073, 124, 22, '#fff3dc', 'center', FONT, A.INK, 4);
+  st.recent.forEach((e, i) => {
+    const y = 156 + i * 56, sum = e.summary.replace(/^\+\d+ caps · /, '');
+    body(`${e.date || ''}`, 898, y, 13, '#5a4a3a');
+    body(e.caps ? `+${e.caps}` : '', 1250, y, 16, '#3aa040', 'right');
+    let t = sum; ctx.font = `15px ${FONT}`; while (ctx.measureText(t).width > 350 && t.length > 4) t = t.slice(0, -2);
+    body(t === sum ? t : t + '...', 898, y + 22, 15, A.INK);
+  });
 }
 
 // ---- Scene table ---------------------------------------------------------------------------------
@@ -844,6 +926,7 @@ const scenes = {
         D.leaders.forEach((L, i) => { if (inside(TITLE_CARD(i), m.x, m.y)) { if (chosenLeader === L.id) startMulligan(); else { chosenLeader = L.id; sfx.click(); } } });
         if (scene === 'title' && inside(TITLE_BTN.fight, m.x, m.y)) startMulligan();
         else if (scene === 'title' && inside(TITLE_BTN.deck, m.x, m.y)) goDeck();
+        else if (scene === 'title' && live.on && inside(TITLE_BTN.shop, m.x, m.y)) goShop();
       }
       mouse.q.length = 0;
       if (scene !== 'title') return;
@@ -851,6 +934,7 @@ const scenes = {
       if (pressed('ArrowRight')) { chosenLeader = D.leaders[(i + 1) % 4].id; sfx.click(); }
       if (pressed('ArrowLeft')) { chosenLeader = D.leaders[(i + 3) % 4].id; sfx.click(); }
       if (pressed('KeyD')) goDeck();
+      else if (pressed('KeyS') && live.on) goShop();
       else if (pressed('Enter') || pressed('Space')) startMulligan();
     },
     draw() {
@@ -860,7 +944,11 @@ const scenes = {
       D.leaders.forEach((L, i) => leaderCard(L, TITLE_CARD(i), L.id === chosenLeader));
       button(TITLE_BTN.fight, 'FIGHT', '#d9682b', true, true, 36);
       button(TITLE_BTN.deck, 'EDIT DECK', '#2f8f9d', true, false, 22);
-      A.outlinedText(ctx, 'Enter: fight   D: deck   Arrows: leader', 1070, 632, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+      if (live.on) {
+        button(TITLE_BTN.shop, 'SHOP', '#3aa040', true, false, 22);
+        capsBadge();
+        A.outlinedText(ctx, 'Enter: fight  D: deck  S: shop', 1156, 632, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+      } else A.outlinedText(ctx, 'Enter: fight   D: deck   Arrows: leader', 1070, 632, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[0], 640, 686, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[1], 640, 706, 14, '#fff3dc', 'center', FONT, A.INK, 3);
     },
@@ -887,7 +975,10 @@ const scenes = {
       A.outlinedText(ctx, 'Click a card to add it · right-click or click a deck row to remove · hold to read', 470, 76, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       deckPool().forEach((c, i) => {
         const r = POOL_R(i), n = deckState.deck.filter(x => x === c.id).length;
-        A.drawCard(ctx, r.x, r.y, r.w, c, { dim: n >= tune.max_copies, glow: n ? '#ffe14a' : null });
+        const have = owned(c.id);
+        A.drawCard(ctx, r.x, r.y, r.w, c, { dim: n >= have, glow: n ? '#ffe14a' : null });
+        if (!have) { ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h / 2); ctx.rotate(-0.35); A.outlinedText(ctx, 'NOT OWNED', 0, 0, 17, '#e8322b', 'center', FONT, A.INK, 4); ctx.restore(); }
+        else if (live.on) A.outlinedText(ctx, `OWN ${have}`, r.x + r.w / 2, r.y + r.h + 11, 13, '#fff3dc', 'center', FONT, A.INK, 3);
         if (n) { A.inkFill(ctx, () => A.burstPath(ctx, r.x + r.w - 6, r.y + 8, 16, 11, 7), '#ffe14a', 2.5); A.outlinedText(ctx, `${n}`, r.x + r.w - 6, r.y + 9, 18, A.INK, 'center', FONT, '#fff', 2); }
       });
       A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(940, 60, 330, 540, 12); }, '#efe3c6', 4);
@@ -906,6 +997,21 @@ const scenes = {
       A.outlinedText(ctx, 'Enter or Esc: save and back', 470, 650, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       if (mouse.zoom && mouse.zoom.id) { ctx.fillStyle = 'rgba(15,8,4,0.55)'; ctx.fillRect(0, 0, W, H); A.drawCard(ctx, 490, 100, 300, D.byId[mouse.zoom.id], {}); }
     },
+  },
+  shop: {
+    update(dt) {
+      if (live.opened) live.opened.t += dt;
+      for (const m of mouse.q) if (m.t === 'up' && !m.moved) {
+        if (inside(SHOP_BTN.RR, m.x, m.y)) buyCrate('RR');
+        else if (inside(SHOP_BTN.VR, m.x, m.y)) buyCrate('VR');
+        else if (inside(SHOP_BTN.back, m.x, m.y)) scene = 'title';
+      }
+      mouse.q.length = 0;
+      if (pressed('Digit1')) buyCrate('RR');
+      else if (pressed('Digit2')) buyCrate('VR');
+      else if (pressed('Escape')) scene = 'title';
+    },
+    draw() { drawShop(); },
   },
   mulligan: {
     update(dt) {
@@ -962,6 +1068,7 @@ const scenes = {
         state.gained = S.winner === YOU ? 'VICTORY!' : S.winner === 'draw' ? 'DRAW' : 'DEFEAT';
         state.score = S.winner === YOU ? 1 : 0;
         events.push({ type: 'over', winner: S.winner });
+        state.capsMsg = ''; reportDuel(state.results);
         scene = 'results';
       }
     },
@@ -992,6 +1099,7 @@ const scenes = {
       A.inkFill(g, () => { g.beginPath(); g.roundRect(400, 340, 480, 200, 12); }, '#efe3c6', 4);
       const lines = [`Turns: ${r.turns}`, `Damage to the rival leader (Armour too): ${r.dmg}`, `Survivors wrecked: ${r.kills}`, `Mutations: ${r.muts}`, `Cards stripped: ${r.strips}`, `Leader goal: ${r.powered ? 'reached, power on' : 'not reached'}`];
       lines.forEach((l, i) => body(l, 430, 366 + i * 28, 18, A.INK));
+      if (state.capsMsg) A.outlinedText(g, state.capsMsg, 640, 316, 22, '#ffe14a', 'center', FONT, A.INK, 5);
       button(RES_BTN.again, 'REMATCH', '#d9682b', true, true, 28);
       button(RES_BTN.leader, 'LEADERS', '#2f8f9d', true, false, 22);
       button(RES_BTN.deck, 'DECK', '#2f8f9d', true, false, 22);
@@ -1035,6 +1143,7 @@ window.game = {
 
 function boot(saved) {
   reset();
+  liveRefresh();
   scene = params.get('scene') || 'title';
   if (saved && saved.leader && D.leaderById[saved.leader]) chosenLeader = saved.leader;
   if (!params.get('scene') && saved && saved.S && saved.S.phase === 'play') { // a reload mid-duel picks the duel up again

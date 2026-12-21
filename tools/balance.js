@@ -3,7 +3,7 @@
 // Usage: node tools/balance.js [dir] [seedsPerPairing] [key=value ...]   (overrides config values)
 global.window = {};
 const path = require('path');
-const dir = path.resolve(process.argv[2] || '.');
+const dir = path.resolve(process.argv[2] || 'ashfall/www');
 const N = +(process.argv[3] || 25);
 require(dir + '/cards.js'); require(dir + '/config.js'); require(dir + '/engine.js');
 const E = window.AshfallEngine, D = window.ASHFALL_DATA;

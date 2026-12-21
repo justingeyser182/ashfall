@@ -1,0 +1,478 @@
+{
+ "cards": [
+  {
+   "id": "scavpup",
+   "name": "Scav Pup",
+   "f": "RR",
+   "k": "S",
+   "cost": 1,
+   "rarity": "scrap"
+  },
+  {
+   "id": "runt",
+   "name": "Wasteland Runt",
+   "f": "RR",
+   "k": "S",
+   "cost": 1,
+   "rarity": "scrap"
+  },
+  {
+   "id": "scrapkid",
+   "name": "Scrap Kid",
+   "f": "RR",
+   "k": "S",
+   "cost": 1,
+   "rarity": "scrap"
+  },
+  {
+   "id": "raider",
+   "name": "Rust Raider",
+   "f": "RR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "grease",
+   "name": "Grease Monkey",
+   "f": "RR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "whipper",
+   "name": "Chain Whipper",
+   "f": "RR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "bonepicker",
+   "name": "Bone Picker",
+   "f": "RR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "firebug",
+   "name": "Firebug",
+   "f": "RR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "roadhog",
+   "name": "Road Hog",
+   "f": "RR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "scraphound",
+   "name": "Scrap Hound",
+   "f": "RR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "gutz",
+   "name": "Tinkerer Gutz",
+   "f": "RR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "bonecrusher",
+   "name": "Bonecrusher",
+   "f": "RR",
+   "k": "S",
+   "cost": 4,
+   "rarity": "rare"
+  },
+  {
+   "id": "junkgolem",
+   "name": "Junk Golem",
+   "f": "RR",
+   "k": "S",
+   "cost": 4,
+   "rarity": "rare"
+  },
+  {
+   "id": "pyroqueen",
+   "name": "Pyro Queen",
+   "f": "RR",
+   "k": "S",
+   "cost": 5,
+   "rarity": "relic"
+  },
+  {
+   "id": "wreckmaw",
+   "name": "Wreckmaw",
+   "f": "RR",
+   "k": "S",
+   "cost": 6,
+   "rarity": "relic"
+  },
+  {
+   "id": "titan",
+   "name": "Scrapstorm Titan",
+   "f": "RR",
+   "k": "S",
+   "cost": 7,
+   "rarity": "legendary"
+  },
+  {
+   "id": "rebar",
+   "name": "Rebar Club",
+   "f": "RR",
+   "k": "W",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "buzzsaw",
+   "name": "Buzzsaw Arm",
+   "f": "RR",
+   "k": "W",
+   "cost": 4,
+   "rarity": "rare"
+  },
+  {
+   "id": "tyre",
+   "name": "Tyre Plate",
+   "f": "RR",
+   "k": "A",
+   "cost": 1,
+   "rarity": "scrap"
+  },
+  {
+   "id": "pauldrons",
+   "name": "Spiked Pauldrons",
+   "f": "RR",
+   "k": "A",
+   "cost": 3,
+   "rarity": "rare"
+  },
+  {
+   "id": "molotov",
+   "name": "Molotov",
+   "f": "RR",
+   "k": "X",
+   "cost": 1,
+   "rarity": "scrap"
+  },
+  {
+   "id": "riptear",
+   "name": "Rip and Tear",
+   "f": "RR",
+   "k": "X",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "loot",
+   "name": "Loot the Dead",
+   "f": "RR",
+   "k": "X",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "warcry",
+   "name": "War Cry",
+   "f": "RR",
+   "k": "X",
+   "cost": 3,
+   "rarity": "rare"
+  },
+  {
+   "id": "cadet",
+   "name": "Vault Cadet",
+   "f": "VR",
+   "k": "S",
+   "cost": 1,
+   "rarity": "scrap"
+  },
+  {
+   "id": "patchdrone",
+   "name": "Patch Drone",
+   "f": "VR",
+   "k": "S",
+   "cost": 1,
+   "rarity": "scrap"
+  },
+  {
+   "id": "sentry",
+   "name": "Sentry Bot",
+   "f": "VR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "warden",
+   "name": "Riot Warden",
+   "f": "VR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "spark",
+   "name": "Spark Turret",
+   "f": "VR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "glowrat",
+   "name": "Glow Rat",
+   "f": "VR",
+   "k": "S",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "engineer",
+   "name": "Field Engineer",
+   "f": "VR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "shieldbearer",
+   "name": "Shield Bearer",
+   "f": "VR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "assembly",
+   "name": "Assembly Arm",
+   "f": "VR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "mechhound",
+   "name": "Mech Hound",
+   "f": "VR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "archdrone",
+   "name": "Archivist Drone",
+   "f": "VR",
+   "k": "S",
+   "cost": 3,
+   "rarity": "rare"
+  },
+  {
+   "id": "bulwark",
+   "name": "Bulwark Mech",
+   "f": "VR",
+   "k": "S",
+   "cost": 4,
+   "rarity": "rare"
+  },
+  {
+   "id": "overhand",
+   "name": "Overseer's Hand",
+   "f": "VR",
+   "k": "S",
+   "cost": 4,
+   "rarity": "rare"
+  },
+  {
+   "id": "arcwalker",
+   "name": "Arc Walker",
+   "f": "VR",
+   "k": "S",
+   "cost": 5,
+   "rarity": "relic"
+  },
+  {
+   "id": "reactor",
+   "name": "Reactor Brute",
+   "f": "VR",
+   "k": "S",
+   "cost": 5,
+   "rarity": "relic"
+  },
+  {
+   "id": "colossus",
+   "name": "Vault Colossus",
+   "f": "VR",
+   "k": "S",
+   "cost": 7,
+   "rarity": "legendary"
+  },
+  {
+   "id": "baton",
+   "name": "Shock Baton",
+   "f": "VR",
+   "k": "W",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "prod",
+   "name": "Stun Prod",
+   "f": "VR",
+   "k": "W",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "riotshield",
+   "name": "Riot Shield",
+   "f": "VR",
+   "k": "A",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "plate",
+   "name": "Power Plate",
+   "f": "VR",
+   "k": "A",
+   "cost": 4,
+   "rarity": "rare"
+  },
+  {
+   "id": "arcbolt",
+   "name": "Arc Bolt",
+   "f": "VR",
+   "k": "X",
+   "cost": 3,
+   "rarity": "salvage"
+  },
+  {
+   "id": "repair",
+   "name": "Repair Protocol",
+   "f": "VR",
+   "k": "X",
+   "cost": 2,
+   "rarity": "salvage"
+  },
+  {
+   "id": "requisition",
+   "name": "Requisition",
+   "f": "VR",
+   "k": "X",
+   "cost": 3,
+   "rarity": "rare"
+  },
+  {
+   "id": "fortify",
+   "name": "Fortify",
+   "f": "VR",
+   "k": "X",
+   "cost": 2,
+   "rarity": "salvage"
+  }
+ ],
+ "decks": {
+  "kett": [
+   "runt",
+   "runt",
+   "raider",
+   "raider",
+   "whipper",
+   "whipper",
+   "scraphound",
+   "scraphound",
+   "roadhog",
+   "roadhog",
+   "molotov",
+   "molotov",
+   "scavpup",
+   "firebug",
+   "bonecrusher",
+   "wreckmaw",
+   "rebar",
+   "riptear",
+   "warcry",
+   "pyroqueen"
+  ],
+  "ilse": [
+   "scrapkid",
+   "scrapkid",
+   "bonepicker",
+   "bonepicker",
+   "grease",
+   "grease",
+   "scavpup",
+   "scavpup",
+   "gutz",
+   "gutz",
+   "junkgolem",
+   "junkgolem",
+   "titan",
+   "titan",
+   "firebug",
+   "bonecrusher",
+   "loot",
+   "molotov",
+   "tyre",
+   "pyroqueen"
+  ],
+  "hale": [
+   "cadet",
+   "cadet",
+   "warden",
+   "warden",
+   "sentry",
+   "sentry",
+   "shieldbearer",
+   "shieldbearer",
+   "mechhound",
+   "mechhound",
+   "overhand",
+   "overhand",
+   "bulwark",
+   "bulwark",
+   "arcbolt",
+   "arcbolt",
+   "patchdrone",
+   "riotshield",
+   "reactor",
+   "colossus"
+  ],
+  "sato": [
+   "patchdrone",
+   "patchdrone",
+   "spark",
+   "spark",
+   "engineer",
+   "engineer",
+   "assembly",
+   "assembly",
+   "mechhound",
+   "mechhound",
+   "archdrone",
+   "archdrone",
+   "arcwalker",
+   "arcwalker",
+   "sentry",
+   "bulwark",
+   "colossus",
+   "requisition",
+   "arcbolt",
+   "prod"
+  ]
+ }
+}

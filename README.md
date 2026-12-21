@@ -4,7 +4,24 @@ A prototype of Ashfall's Stage 1 core duel: a 1v1 card battle drawn in a comic, 
 
 ## Play
 
-Open `index.html` in a browser. You can also serve the folder with `python3 -m http.server` and visit http://localhost:8000.
+Open `ashfall/www/index.html` in a browser. Opened this way, every card is unlocked and nothing is saved to Home Assistant.
+
+## Home Assistant App
+
+The `ashfall/` folder is a Home Assistant App (formerly called an add-on) with an **Ashfall** sidebar panel. It reads your caps from `todo.ashfall_ledger`, sells Scrap Crates, keeps your card collection, and adds +20 caps to the ledger for your first duel win each day. See `ashfall/DOCS.md` for details.
+
+**Install:** Settings → Apps → App store → ⋮ → Repositories, then add this repository's URL. Home Assistant can only download a **public** repository. Or copy the `ashfall/` folder into the `addons` share (Samba or SSH app) and install it from **Local apps**.
+
+**Run locally without Home Assistant:**
+
+```bash
+python3 tools/fake_ha.py 8123 &
+ASHFALL_DEV=1 ASHFALL_DATA=/tmp/ashfall ASHFALL_HA_API=http://127.0.0.1:8123/api python3 ashfall/server.py
+```
+
+Then open http://127.0.0.1:8099.
+
+**Tests:** `python3 -m unittest discover tests`. After editing `cards.js`, run `node tools/export_cards.js`.
 
 - Pick a leader: Kett, Ilse, Hale or Sato. Then hit FIGHT, or EDIT DECK to build a 20-card deck.
 - Keys: 1–8 to pick a card, Enter to play, S to strip, A to attack, C for the Canteen, Space to end your turn, Esc to pause, F to speed up, M to mute.
@@ -13,15 +30,16 @@ Open `index.html` in a browser. You can also serve the folder with `python3 -m h
 
 | File | What it is |
 |---|---|
-| `engine.js` | Pure rules engine and AI. It doesn't touch the DOM, so it can be reused in a Home Assistant add-on. |
-| `cards.js` | 48 cards, 4 leaders and the starter decks |
-| `config.js` | Every tuning value (HP, Water, goals, AI depth and more) |
-| `art.js` | Procedural comic-style art for figures and cards |
-| `index.html` | Screens, input, animation and sound |
+| `ashfall/www/engine.js` | Pure rules engine and AI. It doesn't touch the DOM, so it can be reused in a Home Assistant add-on. |
+| `ashfall/www/cards.js` | 48 cards, 4 leaders and the starter decks |
+| `ashfall/www/config.js` | Every tuning value (HP, Water, goals, AI depth and more) |
+| `ashfall/www/art.js` | Procedural comic-style art for figures and cards |
+| `ashfall/www/index.html` | Screens, input, animation and sound |
+| `ashfall/server.py` | App server: ledger reads, save DB (SQLite), Scrap Crates with the pity timer, duel caps |
 | `brief.md` | The design brief this build follows |
 | `evidence/` | Screenshots and the prototype checklist |
-| `tools/enginesmoke.js` | `node tools/enginesmoke.js .` runs 8 AI-vs-AI duels as a rules check |
-| `tools/balance.js` | `node tools/balance.js . 100` plays 1,200 AI-vs-AI duels (every leader pairing, both seats) and reports win rates. Add `key=value` to try a config change without editing files. |
+| `tools/enginesmoke.js` | `node tools/enginesmoke.js` runs 8 AI-vs-AI duels as a rules check |
+| `tools/balance.js` | `node tools/balance.js ashfall/www 100` plays 1,200 AI-vs-AI duels (every leader pairing, both seats) and reports win rates. Add `key=value` to try a config change without editing files. |
 
 ## Tuning log
 

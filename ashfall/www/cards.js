@@ -140,6 +140,15 @@ window.ASHFALL_DATA = (() => {
       'sentry', 'bulwark', 'colossus', 'requisition', 'arcbolt', 'prod'],
   };
 
+  // Rarity, for packs and the pity timer (plan: Packs). Unlisted cards go by cost: 1 Scrap, 2-3 Salvage.
+  const RARITY = {
+    titan: 'legendary', colossus: 'legendary',
+    wreckmaw: 'relic', pyroqueen: 'relic', arcwalker: 'relic', reactor: 'relic',
+    bonecrusher: 'rare', junkgolem: 'rare', buzzsaw: 'rare', pauldrons: 'rare', warcry: 'rare',
+    bulwark: 'rare', overhand: 'rare', plate: 'rare', requisition: 'rare', archdrone: 'rare',
+  };
+  cards.forEach(c => { c.rarity = RARITY[c.id] || (c.cost <= 1 ? 'scrap' : 'salvage'); });
+
   const byId = {};
   cards.forEach(c => { byId[c.id] = c; });
   const leaderById = {};
