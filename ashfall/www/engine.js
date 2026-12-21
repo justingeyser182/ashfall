@@ -27,18 +27,23 @@ window.AshfallEngine = (() => {
   const leaderDef = p => D.leaderById[p.leader];
 
   // ---- set-up --------------------------------------------------------------------------------
-  function newPlayer(R, leader, deck) {
+  // mods (the player's own, never the AI's): perks from the skill tree and Stims, e.g.
+  // { hardened, quartermaster, drill, ironWill, fleetFoot, stims: { power, speed, endurance } }.
+  function newPlayer(R, leader, deck, mods) {
+    mods = mods || {}; const st = mods.stims || {};
+    const maxHp = R.leader_hp + (st.endurance ? R.stim_endurance_hp : 0);
     return {
-      leader, hp: R.leader_hp, armor: 0, weapon: null, wAttacked: false,
+      leader, mods, maxHp, hp: maxHp, armor: mods.hardened ? R.perk_hardened_armour : 0, weapon: null, wAttacked: false,
+      ironUsed: false, fleetUsed: false, powerTurn: false, speedLeft: st.speed ? R.stim_speed_rush : 0,
       deck: deck.slice(), hand: [], board: [],
       water: 0, maxWater: 0, nextBonus: 0,
       canteen: false, canteenTurn: false, strippedTurn: false, strips: 0, fatigue: 0,
       goal: 0, powered: false, turns: 0, mulled: false,
-      stats: { dmgLeader: 0, mutations: 0, strips: 0, played: 0, kills: 0 },
+      stats: { dmgLeader: 0, mutations: 0, strips: 0, played: 0, kills: 0, cards: {} },
     };
   }
   function newDuel(R, a, b, seed) {
-    const S = { R, seed: (seed | 0) || 1, p: [newPlayer(R, a.leader, a.deck), newPlayer(R, b.leader, b.deck)],
+    const S = { R, seed: (seed | 0) || 1, p: [newPlayer(R, a.leader, a.deck, a.mods), newPlayer(R, b.leader, b.deck, b.mods)],
       turn: 0, first: 0, turnNum: 0, phase: 'mulligan', winner: null, uid: 1, ev: [], sim: false };
     shuffle(S, S.p[0].deck); shuffle(S, S.p[1].deck);
     S.first = rnd(S) < 0.5 ? 0 : 1;
@@ -133,6 +138,7 @@ window.AshfallEngine = (() => {
     const p = S.p[side], abs = Math.min(p.armor, n);
     p.armor -= abs; p.hp -= n - abs;
     emit(S, { e: 'dmg', side, uid: LEADER, n, abs });
+    if (p.mods.ironWill && !p.ironUsed && p.hp > 0 && p.hp < S.R.perk_iron_will_below) { p.ironUsed = true; gainArmor(S, side, S.R.perk_iron_will_armour); }
     if (abs) addGoal(S, side, 'absorb', abs);
     if (srcSide != null && srcSide !== side) { S.p[srcSide].stats.dmgLeader += n; addGoal(S, srcSide, 'dmgLeader', n); }
   }
@@ -150,11 +156,13 @@ window.AshfallEngine = (() => {
   function addGoal(S, side, kind, n) {
     const p = S.p[side], L = leaderDef(p);
     if (L.goal !== kind || p.powered) return;
-    const need = S.R[L.goalKey];
+    const need = goalNeed(S, side);
     p.goal = Math.min(need, p.goal + n);
     emit(S, { e: 'goal', pi: side, goal: p.goal, need });
     if (p.goal >= need) { p.powered = true; emit(S, { e: 'power', pi: side }); }
   }
+  // Drill Sergeant: leader goals need 1 less.
+  function goalNeed(S, side) { const p = S.p[side]; return Math.max(1, S.R[leaderDef(p).goalKey] - (p.mods.drill ? S.R.perk_drill_less : 0)); }
   function cleanup(S) {
     for (let side = 0; side < 2; side++) {
       const p = S.p[side];
@@ -203,15 +211,19 @@ window.AshfallEngine = (() => {
     if (!canPlay(S, pi, hi)) return false;
     const p = S.p[pi], id = p.hand[hi], d = def(id);
     if (d.tgt && !targetsFor(S, pi, d.tgt).some(r => sameRef(r, target))) return false;
-    p.water -= cost(S, pi, id); p.hand.splice(hi, 1); p.stats.played++;
+    p.water -= cost(S, pi, id); p.hand.splice(hi, 1); p.stats.played++; p.stats.cards[id] = (p.stats.cards[id] || 0) + 1;
     emit(S, { e: 'play', pi, id, target: target || null });
     let self = null;
     if (d.k === 'S') {
       self = makeUnit(S, d); p.board.push(self);
+      if (p.mods.fleetFoot && !p.fleetUsed) { p.fleetUsed = true; self.rush = true; }          // Fleet Foot
+      else if (p.speedLeft > 0) { p.speedLeft--; self.rush = true; }                           // Speed Stim: the next one
+      const st = p.mods.stims || {};
+      if (st.power && !p.powerTurn) { p.powerTurn = true; self.bA += S.R.stim_power_attack; } // Power Stim: first Survivor of the duel
       emit(S, { e: 'summon', side: pi, uid: self.uid });
       if (d.type === 'Machine') addGoal(S, pi, 'machines', 1);
     } else if (d.k === 'W') {
-      p.weapon = { id, atk: d.atk, dur: d.dur }; emit(S, { e: 'equip', pi, id });
+      p.weapon = { id, atk: d.atk, dur: d.dur + (p.mods.quartermaster ? S.R.perk_quartermaster_uses : 0) }; emit(S, { e: 'equip', pi, id });
     } else if (d.k === 'A') gainArmor(S, pi, d.armor);
     runFx(S, pi, d.fx, target, self);
     cleanup(S);
@@ -232,7 +244,7 @@ window.AshfallEngine = (() => {
         if (ok) draw(S, pi);
       } else if (f.do === 'armor') gainArmor(S, pi, f.n);
       else if (f.do === 'heal') {
-        const before = p.hp; p.hp = Math.min(S.R.leader_hp, p.hp + f.n);
+        const before = p.hp; p.hp = Math.min(p.maxHp, p.hp + f.n);
         emit(S, { e: 'heal', pi, n: p.hp - before });
       } else if (f.do === 'buff') {
         let list = [];
@@ -322,7 +334,7 @@ window.AshfallEngine = (() => {
   // ---- AI: greedy, one action at a time, with a small beam ---------------------------------------
   function clone(S) {
     return { ...S, ev: [], sim: true, p: S.p.map(p => ({ ...p, deck: p.deck.slice(), hand: p.hand.slice(),
-      board: p.board.map(u => ({ ...u })), weapon: p.weapon && { ...p.weapon }, stats: { ...p.stats } })) };
+      board: p.board.map(u => ({ ...u })), weapon: p.weapon && { ...p.weapon }, stats: { ...p.stats, cards: { ...p.stats.cards } } })) };
   }
   function listActions(S, pi) {
     const p = S.p[pi], acts = [];
@@ -366,8 +378,8 @@ window.AshfallEngine = (() => {
     v += me.nextBonus * 0.7 + (me.canteen ? 0.4 : 0);
     if (me.weapon) v += me.weapon.atk * me.weapon.dur * 0.35;
     if (op.weapon) v -= op.weapon.atk * op.weapon.dur * 0.35;
-    const gv = p => { const L = leaderDef(p); return p.powered ? 5 : (p.goal / R[L.goalKey]) * 3.5; };
-    v += gv(me) - gv(op);
+    const gv = (p, i) => (p.powered ? 5 : (p.goal / goalNeed(S, i)) * 3.5);
+    v += gv(me, pi) - gv(op, 1 - pi);
     const opAtk = op.board.reduce((s, u) => s + effAtk(S, 1 - pi, u), 0);
     if (opAtk >= me.hp + me.armor && !me.board.some(u => u.guard)) v -= 25;
     const myAtk = me.board.reduce((s, u) => s + effAtk(S, pi, u), 0);
@@ -414,5 +426,5 @@ window.AshfallEngine = (() => {
   return { BEATS, LEADER, rulesFromConfig, newDuel, mulligan, aiMulligan, endTurn,
     canPlay, play, targetsFor, cost, canStrip, strip, canCanteen, canteen,
     canAttack, attackTargets, attack, canWeapon, weaponTargets, weaponAttack,
-    effAtk, effHp, typeBonus, findUnit, listActions, apply, evaluate, aiChoose, computeIntents, clone, sameRef };
+    effAtk, effHp, goalNeed, typeBonus, findUnit, listActions, apply, evaluate, aiChoose, computeIntents, clone, sameRef };
 })();

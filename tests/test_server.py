@@ -19,9 +19,15 @@ def item(caps, src, kind='session', date='2026-12-20', uid=None):
 
 
 class FakeHA:
-    def __init__(self, items):
+    def __init__(self, items, helpers=None):
         self.items = list(items)
         self.added = []
+        self.helpers = helpers or {}
+
+    def state(self, entity):
+        if entity not in self.helpers:
+            raise KeyError(entity)
+        return self.helpers[entity]
 
     def ledger_items(self, entity):
         return list(self.items)
@@ -31,10 +37,21 @@ class FakeHA:
         self.items.append({'uid': 'new%d' % len(self.added), 'summary': summary, 'due': due, 'description': description})
 
 
-def make_app(items, seed=1, **opts):
+def make_app(items, seed=1, helpers=None, **opts):
     tmp = tempfile.mkdtemp()
     o = dict(server.DEFAULT_OPTIONS, **opts)
-    return server.Ashfall(FakeHA(items), server.Save(os.path.join(tmp, 's.db'), CARDS), CARDS, o, rng=random.Random(seed))
+    return server.Ashfall(FakeHA(items, helpers), server.Save(os.path.join(tmp, 's.db'), CARDS), CARDS, o,
+                          rng=random.Random(seed))
+
+
+def drop(src, items, caps=0, kind='gym-drop', uid=None):
+    return {'uid': uid or src, 'summary': 'drop', 'due': '2026-12-21',
+            'description': json.dumps({'v': 1, 'date': '2026-12-21', 'kind': kind, 'caps': caps, 'src': src, 'items': items})}
+
+
+def points(e=0, s=0, r=0):
+    return {'input_number.ashfall_points_endurance': str(e), 'input_number.ashfall_points_strength': str(s),
+            'input_number.ashfall_points_recovery': str(r), 'input_datetime.ashfall_season_end': '2027-01-21'}
 
 
 class LedgerTests(unittest.TestCase):
@@ -147,6 +164,154 @@ class DuelTests(unittest.TestCase):
         app = make_app([], duel_win_caps=0)
         self.assertEqual(app.duel_result(True, 'ilse', 'sato', 5)['caps'], 0)
         self.assertEqual(app.ha.added, [])
+
+
+RANK = {r: i for i, r in enumerate(server.RARITIES)}
+
+
+class PackTests(unittest.TestCase):
+    def test_rare_cache_holds_three_rare_or_better(self):
+        for seed in range(20):
+            app = make_app([item(900, 'a')], seed=seed)
+            res = app.open_pack('rare_cache')
+            self.assertEqual(len(res['cards']), 5)
+            self.assertGreaterEqual(sum(RANK[c['rarity']] >= 2 for c in res['cards']), 3, res['cards'])
+            self.assertEqual(res['state']['balance'], 0)
+
+    def test_hoard_holds_ten_cards_and_a_legendary(self):
+        app = make_app([item(5000, 'a')])
+        res = app.open_pack('hoard')
+        self.assertEqual(len(res['cards']), 10)
+        self.assertIn('legendary', [c['rarity'] for c in res['cards']])
+        self.assertGreaterEqual(sum(RANK[c['rarity']] >= 2 for c in res['cards']), 4)
+
+    def test_free_hoard_from_the_ledger(self):
+        app = make_app([drop('race:manchester', [{'type': 'pack', 'id': 'hoard'}], caps=0, kind='event')])
+        self.assertEqual(app.state()['free_packs']['hoard'], 1)
+        res = app.open_pack('hoard')
+        self.assertTrue(res['free'])
+        self.assertEqual(res['state']['balance'], 0)
+        self.assertEqual(res['state']['free_packs']['hoard'], 0)
+        with self.assertRaises(ValueError):
+            app.open_pack('hoard')
+
+    def test_scrapper_raises_parts(self):
+        plain, scrapper = make_app([item(150 * 30, 'a')], seed=2), make_app([item(150 * 30, 'a')], seed=2,
+                                                                               helpers=points(r=5))
+        scrapper.unlock('scrapper')
+        for _ in range(30):
+            plain.open_crate('RR')
+            scrapper.open_crate('RR')
+        self.assertGreater(scrapper.state()['scrap_parts'], plain.state()['scrap_parts'])
+
+
+class DropTests(unittest.TestCase):
+    def test_drops_are_claimed_once(self):
+        app = make_app([drop('gym:1', [{'type': 'stim', 'id': 'endurance-stim', 'qty': 1},
+                                       {'type': 'scrap', 'qty': 20},
+                                       {'type': 'card', 'id': 'buzzsaw'},
+                                       {'type': 'card', 'id': 'venue:pump', 'name': 'Pump Gyms', 'rarity': 'rare'}])])
+        for _ in range(3):
+            st = app.state()
+        self.assertEqual(st['stims']['endurance']['have'], 1)
+        self.assertEqual(st['scrap_parts'], 20)
+        self.assertEqual(st['collection'].get('buzzsaw'), 1)
+        self.assertEqual([t['name'] for t in st['trophies']], ['Pump Gyms'])
+        self.assertEqual(sum(st['collection'].values()), sum(make_app([]).state()['collection'].values()) + 2)
+
+    def test_rarity_card_drop_grants_a_library_card(self):
+        app = make_app([drop('gym:2', [{'type': 'card', 'rarity': 'rare', 'id': ''}])])
+        before = sum(make_app([]).state()['collection'].values())
+        self.assertEqual(sum(app.state()['collection'].values()), before + 1)
+
+
+class SkillTests(unittest.TestCase):
+    def test_points_come_from_the_helpers(self):
+        st = make_app([], helpers=points(e=12, s=5)).state()['skills']['points']
+        self.assertEqual((st['endurance']['free'], st['strength']['free'], st['recovery']['free']), (12, 5, 0))
+
+    def test_unlock_rules(self):
+        app = make_app([], helpers=points(s=40))
+        with self.assertRaises(ValueError):
+            app.unlock('drill')  # tier 2 needs a tier 1 node
+        app.unlock('hardened')
+        app.unlock('drill')
+        app.unlock('iron_will')
+        self.assertEqual(app.state()['skills']['points']['strength']['free'], 5)
+        with self.assertRaises(ValueError):
+            app.unlock('hardened')
+        mods = app.state()['mods']
+        self.assertTrue(mods['hardened'] and mods['drill'] and mods['ironWill'])
+
+    def test_not_enough_points(self):
+        app = make_app([], helpers=points(e=4))
+        with self.assertRaises(ValueError):
+            app.unlock('scouts_eye')
+
+    def test_missing_helpers_mean_zero_points(self):
+        self.assertEqual(make_app([]).state()['skills']['points']['strength']['free'], 0)
+
+    def test_respec_free_once_a_season_then_costs_caps(self):
+        app = make_app([item(200, 'a')], helpers=points(s=10))
+        app.unlock('hardened')
+        st = app.respec()
+        self.assertEqual((st['skills']['unlocked'], st['balance']), ([], 200))
+        app.unlock('hardened')
+        st = app.respec()
+        self.assertEqual(st['balance'], 200 - server.RESPEC_PRICE)
+        app.unlock('hardened')
+        with self.assertRaises(ValueError):
+            app.respec()  # 50 caps left
+
+
+class StimTests(unittest.TestCase):
+    def test_use_stim_lasts_one_match(self):
+        app = make_app([drop('gym:1', [{'type': 'stim', 'id': 'power-stim', 'qty': 2}])])
+        st = app.use_stim('power')
+        self.assertEqual(st['stims']['power'], {'have': 1, 'active': 1})
+        self.assertTrue(st['mods']['stims']['power'])
+        with self.assertRaises(ValueError):
+            app.use_stim('power')
+        st = app.duel_result(False, 'kett', 'hale', 5)['state']
+        self.assertEqual(st['stims']['power']['active'], 0)
+        self.assertNotIn('power', st['mods']['stims'])
+
+    def test_long_haul_adds_two_matches_to_endurance(self):
+        app = make_app([drop('gym:1', [{'type': 'stim', 'id': 'endurance-stim'}])], helpers=points(e=35))
+        for s in ('scouts_eye', 'fleet_foot', 'long_haul'):
+            app.unlock(s)
+        self.assertEqual(app.use_stim('endurance')['stims']['endurance']['active'], 3)
+
+    def test_no_stim_no_use(self):
+        with self.assertRaises(ValueError):
+            make_app([]).use_stim('speed')
+
+
+class DeckAndMasteryTests(unittest.TestCase):
+    def test_saved_deck_round_trips(self):
+        app = make_app([])
+        st = app.save_deck('kett', CARDS['decks']['kett'])
+        self.assertEqual(st['decks']['kett'], CARDS['decks']['kett'])
+
+    def test_deck_must_be_owned_and_right_faction(self):
+        app = make_app([])
+        deck = list(CARDS['decks']['kett'])
+        deck[0] = 'pauldrons'  # not owned at start
+        with self.assertRaises(ValueError):
+            app.save_deck('kett', deck)
+        deck[0] = 'cadet'  # other faction
+        with self.assertRaises(ValueError):
+            app.save_deck('kett', deck)
+        with self.assertRaises(ValueError):
+            app.save_deck('kett', CARDS['decks']['kett'][:-1])
+
+    def test_mastery_counts_plays(self):
+        app = make_app([])
+        app.duel_result(True, 'kett', 'hale', 7, {'runt': 3, 'raider': 1, 'nonsense': 9})
+        st = app.duel_result(False, 'kett', 'hale', 7, {'runt': 3})['state']
+        self.assertEqual(st['mastery']['runt']['xp'], 6)
+        self.assertEqual(st['mastery']['runt']['level'], 1)
+        self.assertNotIn('nonsense', st['mastery'])
 
 
 class CardsJsonTests(unittest.TestCase):

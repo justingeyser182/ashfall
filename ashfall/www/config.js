@@ -31,6 +31,16 @@ window.CONFIG = {
   kett_power_attack: { value: 1, min: 1, max: 3, step: 1 },   // attack Kett's Rush Survivors gain
   sato_power_stats: { value: 1, min: 1, max: 3, step: 1 },    // attack and health Sato's Machines gain
 
+  // ---- Skill-tree perks and Stims (the player's only; the App says which are on) ----
+  perk_hardened_armour: { value: 2, min: 0, max: 6, step: 1 },     // Hardened: Armour your leader starts each duel with
+  perk_quartermaster_uses: { value: 1, min: 0, max: 3, step: 1 },  // Quartermaster: extra uses on each weapon
+  perk_drill_less: { value: 1, min: 0, max: 3, step: 1 },          // Drill Sergeant: leader goals need this much less
+  perk_iron_will_below: { value: 5, min: 1, max: 10, step: 1 },    // Iron Will: triggers when HP first drops below this
+  perk_iron_will_armour: { value: 3, min: 1, max: 8, step: 1 },    // Iron Will: Armour gained, once a duel
+  stim_power_attack: { value: 2, min: 0, max: 4, step: 1 },        // Power Stim: attack for the first Survivor you play in the duel
+  stim_speed_rush: { value: 1, min: 0, max: 4, step: 1 },          // Speed Stim: your first this-many Survivors gain Rush
+  stim_endurance_hp: { value: 5, min: 0, max: 15, step: 1 },       // Endurance Stim: extra leader HP for the duel
+
   // ---- AI opponent (greedy, one action at a time, small beam) ----
   ai_beam_width: { value: 4, min: 1, max: 8, step: 1 },       // partial turns kept at each step
   ai_depth: { value: 6, min: 1, max: 10, step: 1 },           // actions looked ahead within the turn

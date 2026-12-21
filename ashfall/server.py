@@ -3,7 +3,7 @@
 
 The ledger (a Home Assistant to-do list) is the only source of earned caps; this server reads it and
 never edits or removes items. It adds one item for the first duel win each day. Spending, the card
-collection and the pity counters live in a SQLite save in /data.
+collection, pity counters, skill tree, Stims, decks and card mastery live in a SQLite save in /data.
 
 Python standard library only.
 """
@@ -36,7 +36,8 @@ LEGENDARY_PITY = 24  # after this many packs with no Legendary, the next holds o
 MAX_COPIES = 2
 SCRAP_PARTS = {'scrap': 1, 'salvage': 2, 'rare': 5, 'relic': 10, 'legendary': 25}
 CRATE_PARTS_BONUS = 1.5  # faction crates return 50% more Scrap Parts for duplicates
-DEFAULT_OPTIONS = {'ledger_entity': 'todo.ashfall_ledger', 'duel_win_caps': 20, 'scrap_crate_price': 150}
+DEFAULT_OPTIONS = {'ledger_entity': 'todo.ashfall_ledger', 'duel_win_caps': 20, 'scrap_crate_price': 150,
+                   'rare_cache_price': 900, 'hoard_price': 5000}
 
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.json': 'application/json', '.png': 'image/png', '.yaml': 'text/plain; charset=utf-8',
@@ -108,7 +109,7 @@ def supervisor_token():
 
 
 class HomeAssistant:
-    """The two calls the App makes to Home Assistant, through the Supervisor's Core API proxy."""
+    """The calls the App makes to Home Assistant, through the Supervisor's Core API proxy."""
 
     def __init__(self, api=HA_API, token=None, timeout=10):
         self.api = api.rstrip('/')
@@ -121,6 +122,11 @@ class HomeAssistant:
                                               'Content-Type': 'application/json'})
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             return json.loads(r.read() or b'null')
+
+    def state(self, entity):
+        req = urllib.request.Request(self.api + '/states/' + entity, headers={'Authorization': 'Bearer ' + self.token})
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return json.loads(r.read())['state']
 
     def ledger_items(self, entity):
         res = self._post('/services/todo/get_items?return_response', {'entity_id': entity})
@@ -139,6 +145,11 @@ CREATE TABLE IF NOT EXISTS spends (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kin
   caps INTEGER NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS duels (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, day TEXT NOT NULL,
   won INTEGER NOT NULL, leader TEXT, rival TEXT, turns INTEGER, caps INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ledger_claims (key TEXT PRIMARY KEY, ts TEXT NOT NULL, note TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS skills (skill TEXT PRIMARY KEY, ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS active_stims (kind TEXT PRIMARY KEY, matches INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS decks (leader TEXT PRIMARY KEY, cards TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mastery (card_id TEXT PRIMARY KEY, xp INTEGER NOT NULL);
 """
 
 
@@ -179,10 +190,19 @@ def today():
 
 
 # ---- packs ----------------------------------------------------------------------------------------
-def roll_crate(pool, owned, rare_drought, legendary_drought, rng):
-    """Pick CRATE_SIZE cards from one faction's pool, applying the two pity counters.
+# Rare Cache and Hoard contents are not in the plan; these are the App's own choices (DOCS.md).
+PACKS = {
+    'scrap_crate': {'size': 5, 'faction': True, 'min_rare': 0, 'legendary': False, 'parts_bonus': CRATE_PARTS_BONUS},
+    'rare_cache': {'size': 5, 'faction': False, 'min_rare': 3, 'legendary': False, 'parts_bonus': 1.0},
+    'hoard': {'size': 10, 'faction': False, 'min_rare': 4, 'legendary': True, 'parts_bonus': 1.0},
+}
+DEFAULT_PRICES = {'scrap_crate': 150, 'rare_cache': 900, 'hoard': 5000}
 
-    pool: list of card dicts ({id, rarity}) for the chosen faction. owned: {card_id: qty}.
+
+def roll_pack(pool, owned, rare_drought, legendary_drought, rng, size=CRATE_SIZE, min_rare=0, legendary=False):
+    """Pick `size` cards from the pool, applying the pack's guarantees and the two pity counters.
+
+    pool: list of card dicts ({id, rarity}). owned: {card_id: qty}, updated as cards are picked.
     Returns (card ids, rare_hit, legendary_hit).
     """
     by_r = {r: [c for c in pool if c['rarity'] == r] for r in RARITIES}
@@ -197,7 +217,7 @@ def roll_crate(pool, owned, rare_drought, legendary_drought, rng):
 
     def pick(r, prefer_unowned=False):
         # Fill first: a card you hold fewer than MAX_COPIES of, at the rolled rarity, else the nearest
-        # rarity below, else above. Duplicates only once the whole faction is full.
+        # rarity below, else above. Duplicates only once the whole pool is full.
         i = RARITIES.index(r)
         order = [i] + [j for d in range(1, len(RARITIES)) for j in (i - d, i + d) if 0 <= j < len(RARITIES)]
         for j in order:
@@ -211,14 +231,82 @@ def roll_crate(pool, owned, rare_drought, legendary_drought, rng):
         options = [c for j in order for c in by_r[RARITIES[j]]] or pool
         return rng.choice(options)
 
-    slots = [pick_rarity() for _ in range(CRATE_SIZE)]
-    if legendary_drought >= LEGENDARY_PITY and 'legendary' not in slots:
-        slots[-1] = 'legendary'
-    if rare_drought >= RARE_PITY and not any(RARITIES.index(r) >= 2 for r in slots):
-        slots[-2 if slots[-1] == 'legendary' else -1] = 'rare'
+    slots = sorted((pick_rarity() for _ in range(size)), key=RARITIES.index)
+    want_rare = max(min_rare, 1 if rare_drought >= RARE_PITY else 0)
+    for k in range(want_rare):  # upgrade the lowest slots to Rare
+        if RARITIES.index(slots[k]) < 2:
+            slots[k] = 'rare'
+    if (legendary or legendary_drought >= LEGENDARY_PITY) and 'legendary' not in slots:
+        slots[want_rare if want_rare < len(slots) else 0] = 'legendary'  # keeps the Rare guarantees
     chosen = [pick(r, prefer_unowned=(r == 'legendary')) for r in slots]
     got = [c['rarity'] for c in chosen]
     return ([c['id'] for c in chosen], any(RARITIES.index(r) >= 2 for r in got), 'legendary' in got)
+
+
+def roll_crate(pool, owned, rare_drought, legendary_drought, rng):
+    """A Scrap Crate: CRATE_SIZE cards from one faction's pool."""
+    return roll_pack(pool, owned, rare_drought, legendary_drought, rng)
+
+
+# ---- skill tree (plan: First nodes) -------------------------------------------------------------------
+# where: 'duel' works now; 'app' works in the App; 'map' and 'earnings' are stored and wait for those parts.
+SKILLS = [
+    {'id': 'scouts_eye', 'branch': 'endurance', 'tier': 1, 'name': "Scout's Eye", 'where': 'map',
+     'txt': 'Fog clears 10% wider around visited places.'},
+    {'id': 'pathfinder', 'branch': 'endurance', 'tier': 1, 'name': 'Pathfinder', 'where': 'map',
+     'txt': 'Explorer-stamp places pay +25 caps on first visit.'},
+    {'id': 'fleet_foot', 'branch': 'endurance', 'tier': 2, 'name': 'Fleet Foot', 'where': 'duel',
+     'txt': 'Your first Survivor each duel gains Rush.'},
+    {'id': 'long_haul', 'branch': 'endurance', 'tier': 3, 'name': 'Long Haul', 'where': 'app',
+     'txt': 'Endurance Stims last 2 more matches.'},
+    {'id': 'hardened', 'branch': 'strength', 'tier': 1, 'name': 'Hardened', 'where': 'duel',
+     'txt': 'Your leader starts each duel with 2 Armour.'},
+    {'id': 'quartermaster', 'branch': 'strength', 'tier': 1, 'name': 'Quartermaster', 'where': 'duel',
+     'txt': 'Weapons start with +1 durability.'},
+    {'id': 'drill', 'branch': 'strength', 'tier': 2, 'name': 'Drill Sergeant', 'where': 'duel',
+     'txt': 'Leader goals need 1 less to complete.'},
+    {'id': 'iron_will', 'branch': 'strength', 'tier': 3, 'name': 'Iron Will', 'where': 'duel',
+     'txt': 'Once per duel, when your leader first drops below 5 HP, gain 3 Armour.'},
+    {'id': 'field_medic', 'branch': 'recovery', 'tier': 1, 'name': 'Field Medic', 'where': 'map',
+     'txt': 'Wounded Survivors heal after 6 h of sleep instead of 7.'},
+    {'id': 'scrapper', 'branch': 'recovery', 'tier': 1, 'name': 'Scrapper', 'where': 'app',
+     'txt': 'Duplicates give 20% more Scrap Parts.'},
+    {'id': 'deep_rest', 'branch': 'recovery', 'tier': 2, 'name': 'Deep Rest', 'where': 'earnings',
+     'txt': 'The Well Rested multiplier rises from 1.25x to 1.3x.'},
+    {'id': 'second_wind', 'branch': 'recovery', 'tier': 3, 'name': 'Second Wind', 'where': 'map',
+     'txt': 'Once per wasteland run, bring back one Survivor that died on that run.'},
+]
+SKILL_BY_ID = {s['id']: s for s in SKILLS}
+TIER_COST = {1: 5, 2: 10, 3: 20}
+POINT_HELPERS = {b: f'input_number.ashfall_points_{b}' for b in ('endurance', 'strength', 'recovery')}
+SEASON_HELPER = 'input_datetime.ashfall_season_end'
+RESPEC_PRICE = 150
+DUEL_PERKS = {'hardened': 'hardened', 'quartermaster': 'quartermaster', 'drill': 'drill',
+              'iron_will': 'ironWill', 'fleet_foot': 'fleetFoot'}  # skill id -> engine mod
+SCRAPPER_BONUS = 1.2
+
+# ---- Stims (power, speed, endurance from gym drops). What each does is the App's own choice (DOCS.md).
+STIM_KINDS = ('power', 'speed', 'endurance')
+STIM_MATCHES = 1
+LONG_HAUL_EXTRA = 2
+
+# ---- card mastery: XP is plays; levels are cosmetic titles (plan: mastery stays small)
+MASTERY_LEVELS = [(0, ''), (5, 'Blooded'), (15, 'Veteran'), (30, 'Scarred'), (60, 'Legend of the Waste')]
+
+
+def mastery_level(xp):
+    lvl = 0
+    for i, (need, _) in enumerate(MASTERY_LEVELS):
+        if xp >= need:
+            lvl = i
+    return lvl
+
+
+def stim_kind(item_id):
+    for k in STIM_KINDS:
+        if k in (item_id or ''):
+            return k
+    return None
 
 
 # ---- the App ----------------------------------------------------------------------------------------
@@ -227,66 +315,267 @@ class Ashfall:
         self.ha, self.save, self.cards, self.opts = ha, save, cards, options
         self.by_id = {c['id']: c for c in cards['cards']}
         self.rng = rng or secrets.SystemRandom()
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+
+    def price(self, pack):
+        if pack == 'scrap_crate':
+            return int(self.opts.get('scrap_crate_price', DEFAULT_PRICES['scrap_crate']))
+        return int(self.opts.get(pack + '_price', DEFAULT_PRICES[pack]))
 
     def ledger(self):
         return parse_ledger(self.ha.ledger_items(self.opts['ledger_entity']))
 
-    def state(self):
-        entries = self.ledger()
-        earned = sum(e['caps'] for e in entries)
-        spent = self.save.spent()
-        day = today()
-        won_today = (any(e['src'] == 'duel:' + day for e in entries) or
-                     bool(self.save.db.execute('SELECT 1 FROM duels WHERE day = ? AND caps > 0', (day,)).fetchone()))
-        return {
-            'balance': earned - spent, 'earned': earned, 'spent': spent,
-            'collection': self.save.collection(),
-            'scrap_parts': self.save.meta('scrap_parts', 0),
-            'packs_opened': self.save.meta('packs_opened', 0),
-            'pity': {'rare_in': max(1, RARE_PITY + 1 - self.save.meta('rare_drought', 0)),
-                     'legendary_in': max(1, LEGENDARY_PITY + 1 - self.save.meta('legendary_drought', 0))},
-            'prices': {'scrap_crate': self.opts['scrap_crate_price']},
-            'duel_caps': {'amount': self.opts['duel_win_caps'], 'claimed_today': won_today},
-            'recent': [{'date': e['date'], 'summary': e['summary'], 'caps': e['caps']}
-                       for e in sorted(entries, key=lambda e: e['date'] or '', reverse=True)[:8]],
-        }
+    def helper(self, entity, default=None):
+        """A helper's state from Home Assistant, or default when it can't be read."""
+        try:
+            return self.ha.state(entity)
+        except (AttributeError, urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+            return default
 
-    def open_crate(self, faction):
-        if faction not in ('RR', 'VR'):
+    # -- ledger drops: cards, Stims, Scrap Parts and free Hoards, each claimed once ------------------
+    def sync_drops(self, entries):
+        db = self.save.db
+        claimed = {r[0] for r in db.execute('SELECT key FROM ledger_claims')}
+        owned = self.save.collection()
+        with db:
+            for e in entries:
+                for i, it in enumerate(e['items']):
+                    if not isinstance(it, dict):
+                        continue
+                    key = f"{e['uid']}:{i}"
+                    if key in claimed:
+                        continue
+                    kind, iid = it.get('type'), str(it.get('id') or '')
+                    try:
+                        qty = max(1, int(it.get('qty') or 1))
+                    except (TypeError, ValueError):
+                        qty = 1
+                    note = None
+                    if kind == 'stim' and stim_kind(iid):
+                        self._add_stims(stim_kind(iid), qty)
+                        note = f'{qty} {stim_kind(iid)} stim'
+                    elif kind in ('scrap', 'parts', 'scrap_parts'):
+                        self.save.set_meta('scrap_parts', self.save.meta('scrap_parts', 0) + qty)
+                        note = f'{qty} scrap parts'
+                    elif kind == 'pack' and iid in PACKS:
+                        self.save.set_meta('free_' + iid, self.save.meta('free_' + iid, 0) + qty)
+                        note = f'free {iid}'
+                    elif kind == 'card' and (iid in self.by_id or it.get('rarity') in RARITIES):
+                        for _ in range(qty):
+                            pool = [c for c in self.cards['cards'] if c['rarity'] == it.get('rarity')]
+                            cid = iid if iid in self.by_id else roll_pack(pool, dict(owned), 0, 0, self.rng,
+                                                                          size=1, min_rare=0)[0][0]
+                            self._grant(cid, owned)
+                        note = f'card {it.get("name") or iid or it.get("rarity")}'  # venue cards: a playable card too
+                    db.execute('INSERT OR IGNORE INTO ledger_claims VALUES (?, ?, ?)', (key, now_iso(), note or ''))
+
+    def _add_stims(self, kind, qty):
+        self.save.set_meta('stims_' + kind, self.save.meta('stims_' + kind, 0) + qty)
+
+    def _grant(self, cid, owned):
+        """Add one card to the collection. False when you already hold MAX_COPIES (the caller scraps it)."""
+        have = owned.get(cid, 0)
+        if have >= MAX_COPIES:
+            return False
+        owned[cid] = have + 1
+        self.save.db.execute('INSERT OR REPLACE INTO collection VALUES (?, ?)', (cid, have + 1))
+        return True
+
+    # -- skills -----------------------------------------------------------------------------------------
+    def points(self):
+        out = {}
+        for b, ent in POINT_HELPERS.items():
+            try:
+                earned = int(float(self.helper(ent, 0) or 0))
+            except (TypeError, ValueError):
+                earned = 0
+            spent = sum(TIER_COST[SKILL_BY_ID[s]['tier']] for s in self.unlocked() if SKILL_BY_ID[s]['branch'] == b)
+            out[b] = {'earned': earned, 'spent': spent, 'free': earned - spent}
+        return out
+
+    def unlocked(self):
+        return [r[0] for r in self.save.db.execute('SELECT skill FROM skills ORDER BY ts')]
+
+    def unlock(self, skill_id):
+        s = SKILL_BY_ID.get(skill_id)
+        if not s:
+            raise ValueError('unknown skill')
+        with self.lock:
+            have = set(self.unlocked())
+            if skill_id in have:
+                raise ValueError('already unlocked')
+            same = [SKILL_BY_ID[x] for x in have if SKILL_BY_ID[x]['branch'] == s['branch']]
+            if s['tier'] > 1 and not any(x['tier'] == s['tier'] - 1 for x in same):
+                raise ValueError(f"Needs a tier {s['tier'] - 1} {s['branch']} node first")
+            pts = self.points()[s['branch']]
+            if pts['free'] < TIER_COST[s['tier']]:
+                raise ValueError(f"Needs {TIER_COST[s['tier']]} {s['branch']} points; you have {pts['free']}")
+            with self.save.db:
+                self.save.db.execute('INSERT INTO skills VALUES (?, ?)', (skill_id, now_iso()))
+        return self.state()
+
+    def respec(self):
+        """Clear every node. One free respec each season; later ones cost RESPEC_PRICE caps."""
+        with self.lock:
+            if not self.unlocked():
+                raise ValueError('Nothing to respec')
+            season = str(self.helper(SEASON_HELPER, '') or 'season')
+            free = self.save.meta('free_respec_used') != season
+            with self.save.db:
+                if not free:
+                    st = self.state()
+                    if st['balance'] < RESPEC_PRICE:
+                        raise ValueError(f"A second respec this season costs {RESPEC_PRICE} caps")
+                    self.save.db.execute('INSERT INTO spends (ts, kind, caps, detail) VALUES (?, ?, ?, ?)',
+                                         (now_iso(), 'respec', RESPEC_PRICE, json.dumps({'skills': self.unlocked()})))
+                else:
+                    self.save.set_meta('free_respec_used', season)
+                self.save.db.execute('DELETE FROM skills')
+        return self.state()
+
+    # -- Stims ------------------------------------------------------------------------------------------
+    def stims(self):
+        active = dict(self.save.db.execute('SELECT kind, matches FROM active_stims WHERE matches > 0').fetchall())
+        return {k: {'have': self.save.meta('stims_' + k, 0), 'active': active.get(k, 0)} for k in STIM_KINDS}
+
+    def use_stim(self, kind):
+        if kind not in STIM_KINDS:
+            raise ValueError('unknown stim')
+        with self.lock:
+            self.sync_drops(self.ledger())
+            st = self.stims()[kind]
+            if st['active']:
+                raise ValueError(f'A {kind} stim is already active')
+            if st['have'] < 1:
+                raise ValueError(f'No {kind} stims: they drop from gym and HYROX visits')
+            n = STIM_MATCHES + (LONG_HAUL_EXTRA if kind == 'endurance' and 'long_haul' in self.unlocked() else 0)
+            with self.save.db:
+                self.save.set_meta('stims_' + kind, st['have'] - 1)
+                self.save.db.execute('INSERT OR REPLACE INTO active_stims VALUES (?, ?)', (kind, n))
+        return self.state()
+
+    # -- decks ------------------------------------------------------------------------------------------
+    def save_deck(self, leader, cards):
+        if leader not in self.cards['decks'] or not isinstance(cards, list):
+            raise ValueError('bad deck')
+        f = self.by_id[self.cards['decks'][leader][0]]['f']
+        owned, counts = self.save.collection(), {}
+        for cid in cards:
+            c = self.by_id.get(cid)
+            if not c or c['f'] != f:
+                raise ValueError(f'{cid} is not a card for this leader')
+            counts[cid] = counts.get(cid, 0) + 1
+            if counts[cid] > min(MAX_COPIES, owned.get(cid, 0)):
+                raise ValueError(f'You own {owned.get(cid, 0)} {c["name"]}')
+        if len(cards) != len(self.cards['decks'][leader]):
+            raise ValueError(f'A deck needs exactly {len(self.cards["decks"][leader])} cards')
+        with self.lock, self.save.db:
+            self.save.db.execute('INSERT OR REPLACE INTO decks VALUES (?, ?)', (leader, json.dumps(cards)))
+        return self.state()
+
+    def trophies(self, entries):
+        out = []
+        for e in entries:
+            for it in e['items']:
+                if not isinstance(it, dict):
+                    continue
+                kind, iid = it.get('type'), str(it.get('id') or '')
+                if kind == 'badge' or (kind == 'card' and iid not in self.by_id and ':' in iid):
+                    out.append({'date': e['date'], 'name': it.get('name') or iid, 'kind': kind,
+                                'tier': it.get('tier') or it.get('rarity') or '', 'time': it.get('time') or ''})
+        return sorted(out, key=lambda t: t['date'] or '', reverse=True)
+
+    # -- state --------------------------------------------------------------------------------------------
+    def state(self):
+        with self.lock:
+            entries = self.ledger()
+            self.sync_drops(entries)
+            earned = sum(e['caps'] for e in entries)
+            spent = self.save.spent()
+            day = today()
+            won_today = (any(e['src'] == 'duel:' + day for e in entries) or
+                         bool(self.save.db.execute('SELECT 1 FROM duels WHERE day = ? AND caps > 0', (day,)).fetchone()))
+            unlocked = self.unlocked()
+            stims = self.stims()
+            mastery = {cid: {'xp': xp, 'level': mastery_level(xp), 'title': MASTERY_LEVELS[mastery_level(xp)][1]}
+                       for cid, xp in self.save.db.execute('SELECT card_id, xp FROM mastery')}
+            season = str(self.helper(SEASON_HELPER, '') or 'season')
+            return {
+                'balance': earned - spent, 'earned': earned, 'spent': spent,
+                'collection': self.save.collection(),
+                'scrap_parts': self.save.meta('scrap_parts', 0),
+                'packs_opened': self.save.meta('packs_opened', 0),
+                'pity': {'rare_in': max(1, RARE_PITY + 1 - self.save.meta('rare_drought', 0)),
+                         'legendary_in': max(1, LEGENDARY_PITY + 1 - self.save.meta('legendary_drought', 0))},
+                'prices': {p: self.price(p) for p in PACKS},
+                'free_packs': {p: self.save.meta('free_' + p, 0) for p in PACKS},
+                'duel_caps': {'amount': self.opts['duel_win_caps'], 'claimed_today': won_today},
+                'skills': {'tree': SKILLS, 'costs': TIER_COST, 'unlocked': unlocked, 'points': self.points(),
+                           'free_respec': self.save.meta('free_respec_used') != season, 'respec_price': RESPEC_PRICE},
+                'mods': self.duel_mods(unlocked, stims),
+                'stims': stims,
+                'decks': {r[0]: json.loads(r[1]) for r in self.save.db.execute('SELECT leader, cards FROM decks')},
+                'mastery': mastery,
+                'trophies': self.trophies(entries),
+                'recent': [{'date': e['date'], 'summary': e['summary'], 'caps': e['caps']}
+                           for e in sorted(entries, key=lambda e: e['date'] or '', reverse=True)[:8]],
+            }
+
+    @staticmethod
+    def duel_mods(unlocked, stims):
+        """What the engine's newDuel takes as the player's mods for the next duel."""
+        mods = {DUEL_PERKS[s]: True for s in unlocked if s in DUEL_PERKS}
+        mods['stims'] = {k: True for k, v in stims.items() if v['active'] > 0}
+        return mods
+
+    # -- packs --------------------------------------------------------------------------------------------
+    def open_pack(self, pack, faction=None):
+        spec = PACKS.get(pack)
+        if not spec:
+            raise ValueError('unknown pack')
+        if spec['faction'] and faction not in ('RR', 'VR'):
             raise ValueError('faction must be RR or VR')
-        price = self.opts['scrap_crate_price']
+        price = self.price(pack)
         with self.lock:
             st = self.state()
-            if st['balance'] < price:
+            free = st['free_packs'][pack] > 0
+            if not free and st['balance'] < price:
                 raise ValueError(f"Not enough caps: {st['balance']} of {price}")
-            pool = [c for c in self.cards['cards'] if c['f'] == faction]
+            pool = [c for c in self.cards['cards'] if not spec['faction'] or c['f'] == faction]
             owned = self.save.collection()
-            ids, rare_hit, leg_hit = roll_crate(pool, dict(owned), self.save.meta('rare_drought', 0),
-                                                self.save.meta('legendary_drought', 0), self.rng)
+            ids, rare_hit, leg_hit = roll_pack(pool, dict(owned), self.save.meta('rare_drought', 0),
+                                               self.save.meta('legendary_drought', 0), self.rng, size=spec['size'],
+                                               min_rare=spec['min_rare'], legendary=spec['legendary'])
+            bonus = spec['parts_bonus'] * (SCRAPPER_BONUS if 'scrapper' in self.unlocked() else 1)
             result, parts = [], 0
             with self.save.db:
                 for cid in ids:
-                    have = owned.get(cid, 0)
                     card = self.by_id[cid]
-                    if have >= MAX_COPIES:
-                        p = int(SCRAP_PARTS[card['rarity']] * CRATE_PARTS_BONUS)
+                    new = owned.get(cid, 0) == 0
+                    if not self._grant(cid, owned):
+                        p = int(SCRAP_PARTS[card['rarity']] * bonus)
                         parts += p
                         result.append({'id': cid, 'rarity': card['rarity'], 'new': False, 'scrap': p})
                     else:
-                        owned[cid] = have + 1
-                        self.save.db.execute('INSERT OR REPLACE INTO collection VALUES (?, ?)', (cid, have + 1))
-                        result.append({'id': cid, 'rarity': card['rarity'], 'new': have == 0, 'scrap': 0})
+                        result.append({'id': cid, 'rarity': card['rarity'], 'new': new, 'scrap': 0})
                 self.save.set_meta('scrap_parts', self.save.meta('scrap_parts', 0) + parts)
                 self.save.set_meta('rare_drought', 0 if rare_hit else self.save.meta('rare_drought', 0) + 1)
                 self.save.set_meta('legendary_drought', 0 if leg_hit else self.save.meta('legendary_drought', 0) + 1)
                 self.save.set_meta('packs_opened', self.save.meta('packs_opened', 0) + 1)
+                if free:
+                    self.save.set_meta('free_' + pack, st['free_packs'][pack] - 1)
                 self.save.db.execute('INSERT INTO spends (ts, kind, caps, detail) VALUES (?, ?, ?, ?)',
-                                     (now_iso(), 'scrap_crate', price, json.dumps({'faction': faction, 'cards': ids})))
-        return {'cards': result, 'scrap_parts': parts, 'state': self.state()}
+                                     (now_iso(), pack, 0 if free else price,
+                                      json.dumps({'faction': faction, 'cards': ids, 'free': free})))
+        return {'cards': result, 'scrap_parts': parts, 'free': free, 'state': self.state()}
 
-    def duel_result(self, won, leader=None, rival=None, turns=None):
-        """Record a duel. The first win each day adds one ledger item; returns the caps paid."""
+    def open_crate(self, faction):
+        return self.open_pack('scrap_crate', faction)
+
+    # -- duels ----------------------------------------------------------------------------------------------
+    def duel_result(self, won, leader=None, rival=None, turns=None, cards=None):
+        """Record a duel: mastery XP for the cards played, Stim matches used, and the first win each day
+        adds one ledger item. Returns the caps paid."""
         day = today()
         paid = 0
         with self.lock:
@@ -304,6 +593,12 @@ class Ashfall:
                 self.save.db.execute('INSERT INTO duels (ts, day, won, leader, rival, turns, caps) '
                                      'VALUES (?, ?, ?, ?, ?, ?, ?)',
                                      (now_iso(), day, 1 if won else 0, leader, rival, turns, paid))
+                for cid, n in (cards or {}).items():
+                    if cid in self.by_id:
+                        n = max(0, min(20, int(n)))
+                        self.save.db.execute('INSERT INTO mastery VALUES (?, ?) ON CONFLICT(card_id) '
+                                             'DO UPDATE SET xp = xp + excluded.xp', (cid, n))
+                self.save.db.execute('UPDATE active_stims SET matches = matches - 1 WHERE matches > 0')
         return {'caps': paid, 'state': self.state()}
 
 
@@ -311,7 +606,7 @@ def make_handler(app, www=WWW):
     root = os.path.realpath(www)
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'Ashfall/0.1'
+        server_version = 'Ashfall/0.2'
 
         def log_message(self, fmt, *args):
             sys.stderr.write('%s %s\n' % (self.command, fmt % args))
@@ -371,11 +666,19 @@ def make_handler(app, www=WWW):
                 body = self._body()
             except ValueError:
                 return self._json(400, {'error': 'bad JSON'})
-            if path == '/api/crate':
-                return self._api(lambda: app.open_crate(body.get('faction')))
-            if path == '/api/duel':
-                return self._api(lambda: app.duel_result(bool(body.get('won')), str(body.get('leader', ''))[:20],
-                                                         str(body.get('rival', ''))[:20], int(body.get('turns') or 0)))
+            routes = {
+                '/api/crate': lambda: app.open_pack('scrap_crate', body.get('faction')),
+                '/api/pack': lambda: app.open_pack(str(body.get('pack')), body.get('faction')),
+                '/api/skill': lambda: app.unlock(str(body.get('skill'))),
+                '/api/respec': app.respec,
+                '/api/stim': lambda: app.use_stim(str(body.get('kind'))),
+                '/api/deck': lambda: app.save_deck(str(body.get('leader')), body.get('cards')),
+                '/api/duel': lambda: app.duel_result(bool(body.get('won')), str(body.get('leader', ''))[:20],
+                                                     str(body.get('rival', ''))[:20], int(body.get('turns') or 0),
+                                                     body.get('cards') if isinstance(body.get('cards'), dict) else None),
+            }
+            if path in routes:
+                return self._api(routes[path])
             self.send_error(404)
 
     return Handler

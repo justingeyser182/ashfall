@@ -176,15 +176,40 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 }
+function liveSet(st) { // the server's decks win: they follow you between devices
+  live.st = st; live.on = true;
+  for (const [leader, deck] of Object.entries(st.decks || {})) if (D.leaderById[leader]) savedDecks[leader] = deck;
+}
 async function liveRefresh() {
   if (!/^https?:$/.test(location.protocol) || params.get('offline') === '1') return;
-  try { live.st = await api('api/state'); live.on = true; } catch (e) { live.msg = live.on ? `Home Assistant: ${e.message}` : ''; }
+  try { liveSet(await api('api/state')); } catch (e) { live.msg = live.on ? `Home Assistant: ${e.message}` : ''; }
+}
+async function liveDo(path, body, ok) { // POST, take the new state, report errors on live.msg
+  if (live.busy) return null;
+  live.busy = true; live.msg = '';
+  let r = null;
+  try { r = await api(path, body); liveSet(r.state || r); if (ok) ok(r); } catch (e) { live.msg = e.message; sfx.nope(); r = null; }
+  live.busy = false;
+  return r;
+}
+const PACK_NAME = { scrap_crate: 'Scrap Crate', rare_cache: 'Rare Cache', hoard: 'Hoard' };
+function buyPack(pack) {
+  live.opened = null;
+  return liveDo('api/pack', { pack }, r => { live.opened = { cards: r.cards, t: 0, parts: r.scrap_parts, pack }; sfx.power(); });
+}
+function mastery(id) { return (live.on && live.st.mastery && live.st.mastery[id]) || null; }
+function kitLine() { // what your skills and Stims bring to the next duel
+  if (!live.on) return '';
+  const m = live.st.mods || {}, out = [];
+  live.st.skills.tree.forEach(n => { if (live.st.skills.unlocked.includes(n.id) && n.where === 'duel') out.push(n.name); });
+  Object.keys(m.stims || {}).forEach(k => out.push(k[0].toUpperCase() + k.slice(1) + ' Stim'));
+  return out.length ? 'KIT: ' + out.join(' · ') : '';
 }
 function owned(id) { return live.on ? Math.min(tune.max_copies, live.st.collection[id] || 0) : tune.max_copies; }
 async function buyCrate(f) {
   if (live.busy) return;
   live.busy = true; live.msg = ''; live.opened = null;
-  try { const r = await api('api/crate', { faction: f }); live.st = r.state; live.opened = { cards: r.cards, t: 0, parts: r.scrap_parts }; sfx.power(); }
+  try { const r = await api('api/crate', { faction: f }); liveSet(r.state); live.opened = { cards: r.cards, t: 0, parts: r.scrap_parts, pack: 'scrap_crate' }; sfx.power(); }
   catch (e) { live.msg = e.message; sfx.nope(); }
   live.busy = false;
 }
@@ -192,8 +217,8 @@ async function reportDuel(r) {
   if (!live.on) return;
   state.capsMsg = 'Checking the ledger...';
   try {
-    const res = await api('api/duel', { won: r.winner === YOU, leader: state.S.p[YOU].leader, rival: state.S.p[AI].leader, turns: r.turns });
-    live.st = res.state;
+    const res = await api('api/duel', { won: r.winner === YOU, leader: state.S.p[YOU].leader, rival: state.S.p[AI].leader, turns: r.turns, cards: state.S.p[YOU].stats.cards });
+    liveSet(res.state);
     state.capsMsg = res.caps ? `+${res.caps} CAPS: first win today, added to the ledger` : r.winner === YOU ? 'Today\'s duel caps are already claimed' : '';
   } catch (e) { state.capsMsg = `Not recorded: ${e.message}`; }
 }
@@ -211,7 +236,7 @@ function newDuelState(leader) {
   const R = E.rulesFromConfig(CONFIG);
   const rivals = D.leaders.filter(l => l.f !== D.leaderById[leader].f);
   const rival = rivals[Math.floor(rng() * rivals.length)].id;
-  const S = E.newDuel(R, { leader, deck: deckFor(leader) }, { leader: rival, deck: D.decks[rival].slice() }, Math.floor(rng() * 2147483647));
+  const S = E.newDuel(R, { leader, deck: deckFor(leader), mods: live.on ? live.st.mods : null }, { leader: rival, deck: D.decks[rival].slice() }, Math.floor(rng() * 2147483647));
   return {
     t: 0, S, gained: '', score: 0,
     queue: [], cur: null, curT: 0, curDur: 0,
@@ -565,7 +590,7 @@ function drawLeader(side) {
     A.outlinedText(g, `${p.weapon.dur} USES`, wx - 6, wy - 30, 13, '#fff3dc', 'center', FONT, A.INK, 3);
   }
   // goal and power
-  const need = tune[L.goalKey];
+  const need = E.goalNeed(S, side);
   const gy = r.y + 168;
   A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x + 8, gy, r.w - 16, r.h - 176, 6); }, '#efe3c6', 2.5);
   if (p.powered) {
@@ -687,9 +712,9 @@ function zoomFromHit(h) {
   const S = state.S;
   if (h.kind === 'leader') {
     const p = S.p[h.side], L = D.leaderById[p.leader];
-    return { leader: L, notes: [`${L.f === 'RR' ? 'Rust Raiders' : 'Vault Remnant'} · ${L.style}`, `HP ${p.hp}   Armour ${p.armor}`,
+    return { leader: L, notes: [`${L.f === 'RR' ? 'Rust Raiders' : 'Vault Remnant'} · ${L.style}`, `HP ${p.hp} of ${p.maxHp}   Armour ${p.armor}`,
       p.weapon ? `Weapon: ${D.byId[p.weapon.id].name}, ${p.weapon.atk} attack, ${p.weapon.dur} uses` : 'No weapon: a leader attacks only with one.',
-      'Goal: ' + L.goalTxt(tune[L.goalKey]) + ` (${p.goal}/${tune[L.goalKey]})`, 'Power: ' + L.powerTxt, 'Melee weapons hit Survivors only, and the leader takes return fire.'] };
+      'Goal: ' + L.goalTxt(E.goalNeed(S, h.side)) + ` (${p.goal}/${E.goalNeed(S, h.side)})`, 'Power: ' + L.powerTxt, 'Melee weapons hit Survivors only, and the leader takes return fire.'] };
   }
   let d, opt = {}, extra = [];
   if (h.kind === 'hand') { const id = S.p[YOU].hand[h.i]; if (!id) return null; d = D.byId[id]; opt.cost = E.cost(S, YOU, id); }
@@ -709,6 +734,8 @@ function cardZoom(d, opt = {}, extra = []) {
   if (d.k === 'A') notes.push('Armour soaks damage before HP.');
   if (d.rarity) notes.push(`Rarity: ${d.rarity[0].toUpperCase() + d.rarity.slice(1)}.`);
   if (live.on && live.st.collection) notes.push(`You own ${live.st.collection[d.id] || 0}.`);
+  const ms = mastery(d.id);
+  if (ms) notes.push(`Mastery: ${ms.title || 'unranked'}, played ${ms.xp} time${ms.xp === 1 ? '' : 's'}.`);
   return { d, opt, notes };
 }
 // The hold target for the current scene, or null.
@@ -725,7 +752,7 @@ function holdTarget(x, y) {
     return i >= 0 ? cardZoom(D.byId[hand[i]]) : null;
   }
   if (scene === 'shop' && live.opened) {
-    const i = live.opened.cards.findIndex((c, j) => live.opened.t > 0.35 * j && inside({ x: 40 + j * 166, y: 160, w: 150, h: 210 }, x, y));
+    const n = live.opened.cards.length, i = live.opened.cards.findIndex((c, j) => live.opened.t > revealGap(n) * j && inside(openRect(j, n), x, y));
     return i >= 0 ? cardZoom(D.byId[live.opened.cards[i].id]) : null;
   }
   if (scene === 'title') { const i = D.leaders.findIndex((L, j) => inside(TITLE_CARD(j), x, y)); return i >= 0 ? { leader: D.leaders[i], notes: ['Goal: ' + D.leaders[i].goalTxt(tune[D.leaders[i].goalKey]), 'Power: ' + D.leaders[i].powerTxt] } : null; }
@@ -853,7 +880,7 @@ function drawPlay() {
 
 // ---- Title: pick a leader --------------------------------------------------------------------
 const TITLE_CARD = i => ({ x: 70 + i * 290, y: 170, w: 270, h: 380 });
-const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 }, shop: { x: 896, y: 606, w: 130, h: 54 } };
+const TITLE_BTN = { fight: { x: 450, y: 600, w: 220, h: 66 }, deck: { x: 700, y: 606, w: 170, h: 54 }, shop: { x: 896, y: 606, w: 130, h: 54 }, kit: { x: 1046, y: 606, w: 130, h: 54 } };
 function leaderCard(L, r, sel) {
   const g = ctx, F = A.FACTION[L.f];
   if (sel) { g.save(); g.shadowColor = '#ffe14a'; g.shadowBlur = 30; A.inkFill(g, () => { g.beginPath(); g.roundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 18); }, '#ffe14a', 0); g.restore(); }
@@ -902,10 +929,12 @@ function deckRemove(id) { const i = deckState.deck.indexOf(id); if (i >= 0) { de
 function deckDone() {
   if (deckState.deck.length !== tune.deck_size) { deckState.msg = `A deck needs exactly ${tune.deck_size} cards`; sfx.nope(); return; }
   savedDecks[deckState.leader] = deckState.deck.slice(); saveDecks(savedDecks); scene = 'title';
+  if (live.on) liveDo('api/deck', { leader: deckState.leader, cards: deckState.deck.slice() }).then(r => { if (!r) live.msg = 'Deck kept on this device only: ' + live.msg; });
 }
 
 // ---- Shop (App only) -------------------------------------------------------------------------------
-const SHOP_BTN = { RR: { x: 120, y: 470, w: 300, h: 64 }, VR: { x: 460, y: 470, w: 300, h: 64 }, back: { x: 40, y: 640, w: 150, h: 52 } };
+const SHOP_BTN = { RR: { x: 60, y: 470, w: 240, h: 60 }, VR: { x: 320, y: 470, w: 240, h: 60 }, rare_cache: { x: 60, y: 544, w: 240, h: 60 },
+  hoard: { x: 320, y: 544, w: 240, h: 60 }, back: { x: 40, y: 640, w: 150, h: 52 } };
 function goShop() { live.opened = null; live.msg = ''; scene = 'shop'; liveRefresh(); }
 function capsBadge() {
   const b = live.st.balance;
@@ -913,36 +942,45 @@ function capsBadge() {
   A.outlinedText(ctx, `${b.toLocaleString('en-GB')} CAPS`, 1163, 46, 28, '#fff', 'center', FONT, A.INK, 5);
 }
 const RARITY_COL = { scrap: '#8a7a68', salvage: '#3aa040', rare: '#3aa7e8', relic: '#a04ad9', legendary: '#f2a020' };
+// Opened cards: 5 in one row of big cards, or 10 in two rows.
+const openRect = (i, n) => n <= 5 ? { x: 40 + i * 166, y: 160, w: 150, h: 210 } : { x: 40 + (i % 5) * 166 + 30, y: 150 + Math.floor(i / 5) * 152, w: 90, h: 126 };
+const revealGap = n => n <= 5 ? 0.35 : 0.22;
+function canBuy(pack) { const st = live.st; return !live.busy && (st.free_packs[pack] > 0 || st.balance >= st.prices[pack]); }
+function packLabel(pack) { const st = live.st; return st.free_packs[pack] > 0 ? `FREE ${PACK_NAME[pack].toUpperCase()} x${st.free_packs[pack]}` : `${PACK_NAME[pack].toUpperCase()} · ${st.prices[pack]}`; }
 function drawShop() {
   ctx.drawImage(A.paper(W, H), 0, 0, W, H);
   A.outlinedText(ctx, 'THE SCRAP SHOP', 440, 52, 44, '#fff3dc', 'center', FONT, A.INK, 8);
   capsBadge();
-  const st = live.st, price = st.prices.scrap_crate, can = st.balance >= price && !live.busy;
-  A.outlinedText(ctx, `Scrap Crate: 5 cards from one faction for ${price} caps`, 440, 96, 20, '#fff3dc', 'center', FONT, A.INK, 4);
-  A.outlinedText(ctx, `Rare or better guaranteed within ${st.pity.rare_in} crate${st.pity.rare_in > 1 ? 's' : ''} · Legendary within ${st.pity.legendary_in}`, 440, 124, 15, '#fff3dc', 'center', FONT, A.INK, 3);
+  const st = live.st, price = st.prices.scrap_crate, can = canBuy('scrap_crate');
+  A.outlinedText(ctx, `Crate: 5 cards, one faction · Rare Cache: 5 cards, 3+ Rare · Hoard: 10 cards, a Legendary`, 440, 96, 17, '#fff3dc', 'center', FONT, A.INK, 4);
+  A.outlinedText(ctx, `Rare or better guaranteed within ${st.pity.rare_in} pack${st.pity.rare_in > 1 ? 's' : ''} · Legendary within ${st.pity.legendary_in}`, 440, 124, 15, '#fff3dc', 'center', FONT, A.INK, 3);
   const op = live.opened;
   if (op) {
+    const n = op.cards.length, gap = revealGap(n);
     op.cards.forEach((c, i) => {
-      const show = op.t > 0.35 * i, x = 40 + i * 166, y = 160;
-      if (!show) { A.drawCard(ctx, x, y, 150, D.byId[c.id], { back: true }); return; }
-      A.drawCard(ctx, x, y, 150, D.byId[c.id], { glow: RARITY_COL[c.rarity] });
-      A.outlinedText(ctx, c.rarity.toUpperCase(), x + 75, y + 226, 16, RARITY_COL[c.rarity], 'center', FONT, A.INK, 4);
-      if (c.new || c.scrap) { ctx.save(); ctx.translate(x + 75, y + 100); ctx.rotate(-0.25); A.outlinedText(ctx, c.new ? 'NEW!' : `+${c.scrap} PARTS`, 0, 0, c.new ? 40 : 24, c.new ? '#ffe14a' : '#cfc3ad', 'center', FONT, A.INK, 6); ctx.restore(); }
+      const r = openRect(i, n), big = n <= 5;
+      if (op.t <= gap * i) { A.drawCard(ctx, r.x, r.y, r.w, D.byId[c.id], { back: true }); return; }
+      A.drawCard(ctx, r.x, r.y, r.w, D.byId[c.id], { glow: RARITY_COL[c.rarity] });
+      A.outlinedText(ctx, c.rarity.toUpperCase(), r.x + r.w / 2, r.y + r.h + (big ? 16 : 11), big ? 16 : 12, RARITY_COL[c.rarity], 'center', FONT, A.INK, big ? 4 : 3);
+      if (c.new || c.scrap) { ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h * 0.48); ctx.rotate(-0.25); A.outlinedText(ctx, c.new ? 'NEW!' : `+${c.scrap} PARTS`, 0, 0, (c.new ? 40 : 24) * (big ? 1 : 0.62), c.new ? '#ffe14a' : '#cfc3ad', 'center', FONT, A.INK, big ? 6 : 4); ctx.restore(); }
     });
   } else {
-    A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(120, 170, 640, 270, 14); }, '#efe3c6', 4);
-    const lines = [`Collection: ${Object.values(st.collection).reduce((a, b) => a + b, 0)} cards`, `Crates opened: ${st.packs_opened}`, `Scrap Parts: ${st.scrap_parts}`,
+    A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(60, 160, 760, 280, 14); }, '#efe3c6', 4);
+    const free = Object.entries(st.free_packs).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${PACK_NAME[k]}`).join(', ');
+    const lines = [`Collection: ${Object.values(st.collection).reduce((a, b) => a + b, 0)} cards · packs opened: ${st.packs_opened}`, `Scrap Parts: ${st.scrap_parts}`,
       `Caps from the ledger: ${st.earned.toLocaleString('en-GB')} · spent here: ${st.spent.toLocaleString('en-GB')}`,
+      free ? `Free from your ledger: ${free}` : 'Free packs come from race finishes in your ledger',
       st.duel_caps.amount ? (st.duel_caps.claimed_today ? 'Today\'s duel caps: claimed' : `First duel win today pays ${st.duel_caps.amount} caps`) : ''];
-    lines.forEach((l, i) => body(l, 150, 210 + i * 40, 20, A.INK));
+    lines.forEach((l, i) => body(l, 90, 200 + i * 48, 20, A.INK));
   }
-  button(SHOP_BTN.RR, `RUST RAIDERS CRATE`, '#d9682b', can, can, 22);
-  button(SHOP_BTN.VR, `VAULT REMNANT CRATE`, '#2f8f9d', can, false, 22);
-  if (live.busy) A.outlinedText(ctx, 'Opening...', 440, 572, 20, '#ffe14a', 'center', FONT, A.INK, 4);
-  else if (live.msg) A.outlinedText(ctx, live.msg, 440, 572, 18, '#ffe14a', 'center', FONT, A.INK, 4);
-  else if (st.balance < price) A.outlinedText(ctx, `Need ${price - st.balance} more caps: follow Marcus's plan or win today's duel`, 440, 572, 18, '#ffe14a', 'center', FONT, A.INK, 4);
+  button(SHOP_BTN.RR, st.free_packs.scrap_crate > 0 ? 'FREE RUST CRATE' : `RUST CRATE · ${price}`, '#d9682b', can, can, 19);
+  button(SHOP_BTN.VR, st.free_packs.scrap_crate > 0 ? 'FREE VAULT CRATE' : `VAULT CRATE · ${price}`, '#2f8f9d', can, false, 19);
+  button(SHOP_BTN.rare_cache, packLabel('rare_cache'), '#3a7ac8', canBuy('rare_cache'), false, 19);
+  button(SHOP_BTN.hoard, packLabel('hoard'), '#a06a20', canBuy('hoard'), false, 19);
+  const msg = live.busy ? 'Opening...' : live.msg || (!can ? `Need ${price - st.balance} more caps: follow Marcus's plan or win today's duel` : '');
+  if (msg) A.outlinedText(ctx, msg, 690, 666, 17, '#ffe14a', 'center', FONT, A.INK, 4);
   button(SHOP_BTN.back, 'BACK', '#6a5a4a', true, false, 22);
-  A.outlinedText(ctx, '1: Rust Raiders crate · 2: Vault Remnant crate · Esc: back', 640, 700, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+  A.outlinedText(ctx, '1, 2: crates · 3: Rare Cache · 4: Hoard · Esc: back', 690, 700, 14, '#fff3dc', 'center', FONT, A.INK, 3);
   // the ledger, newest first
   A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(880, 96, 386, 520, 12); }, '#efe3c6', 4);
   A.outlinedText(ctx, 'LEDGER', 1073, 124, 22, '#fff3dc', 'center', FONT, A.INK, 4);
@@ -953,6 +991,89 @@ function drawShop() {
     let t = sum; ctx.font = `15px ${FONT}`; while (ctx.measureText(t).width > 350 && t.length > 4) t = t.slice(0, -2);
     body(t === sum ? t : t + '...', 898, y + 22, 15, A.INK);
   });
+}
+
+// ---- Kit (App only): the skill tree, Stims and trophies ---------------------------------------------
+const BRANCHES = [['endurance', 'ENDURANCE', '#3aa040'], ['strength', 'STRENGTH', '#d9682b'], ['recovery', 'RECOVERY', '#3a7ac8']];
+const KIT_BTN = { back: { x: 40, y: 640, w: 150, h: 52 }, respec: { x: 330, y: 572, w: 290, h: 50 } };
+const STIM_INFO = { power: 'First Survivor you play: +2 attack', speed: 'First Survivor you play gains Rush', endurance: 'Your leader: +5 max HP' };
+const WHERE_TAG = { duel: 'DUEL', app: 'IN THE APP', map: 'MAP: COMING LATER', earnings: 'EARNINGS TASK' };
+let kitState = { pick: null };
+function goKit() { kitState = { pick: null }; live.msg = ''; scene = 'kit'; liveRefresh(); }
+function kitNodes() {
+  const out = [];
+  BRANCHES.forEach(([b], bi) => live.st.skills.tree.filter(n => n.branch === b).sort((x, y) => x.tier - y.tier)
+    .forEach((n, i) => out.push({ n, r: { x: 30 + bi * 300, y: 150 + i * 102, w: 286, h: 94 } })));
+  return out;
+}
+function nodeState(n) {
+  const sk = live.st.skills, un = sk.unlocked;
+  if (un.includes(n.id)) return 'owned';
+  const prev = n.tier === 1 || sk.tree.some(m => m.branch === n.branch && m.tier === n.tier - 1 && un.includes(m.id));
+  if (!prev) return 'locked';
+  return sk.points[n.branch].free >= sk.costs[n.tier] ? 'open' : 'poor';
+}
+const stimRow = (k, i) => ({ x: 950, y: 150 + i * 84, w: 310, h: 76 });
+const stimBtn = (k, i) => { const r = stimRow(k, i); return { x: r.x + r.w - 86, y: r.y + 20, w: 76, h: 38 }; };
+function kitTap(x, y) {
+  if (inside(KIT_BTN.back, x, y)) { scene = 'title'; return; }
+  if (inside(KIT_BTN.respec, x, y)) {
+    if (kitState.pick !== 'respec') { kitState.pick = 'respec'; sfx.click(); return; }
+    kitState.pick = null; liveDo('api/respec', {}, () => sfx.coin()); return;
+  }
+  ['power', 'speed', 'endurance'].forEach((k, i) => { if (inside(stimBtn(k, i), x, y)) liveDo('api/stim', { kind: k }, () => sfx.power()); });
+  for (const { n, r } of kitNodes()) if (inside(r, x, y)) {
+    const s = nodeState(n);
+    if (s !== 'open') { kitState.pick = null; live.msg = s === 'owned' ? `${n.name} is already yours` : s === 'locked' ? `Unlock a tier ${n.tier - 1} ${n.branch} skill first` : `Needs ${live.st.skills.costs[n.tier]} ${n.branch} points`; sfx.nope(); return; }
+    if (kitState.pick !== n.id) { kitState.pick = n.id; live.msg = ''; sfx.click(); return; }
+    kitState.pick = null; liveDo('api/skill', { skill: n.id }, () => sfx.power()); return;
+  }
+}
+function drawKit() {
+  ctx.drawImage(A.paper(W, H), 0, 0, W, H);
+  A.outlinedText(ctx, 'THE KIT', 460, 50, 44, '#fff3dc', 'center', FONT, A.INK, 8);
+  capsBadge();
+  const sk = live.st.skills;
+  BRANCHES.forEach(([b, name, col], bi) => {
+    const x = 30 + bi * 300, p = sk.points[b];
+    A.outlinedText(ctx, name, x + 143, 96, 26, col, 'center', FONT, A.INK, 5);
+    A.outlinedText(ctx, `${p.free} POINTS FREE · ${p.earned} EARNED`, x + 143, 126, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+  });
+  for (const { n, r } of kitNodes()) {
+    const s = nodeState(n), col = BRANCHES.find(B => B[0] === n.branch)[2], pick = kitState.pick === n.id;
+    if (pick) { ctx.save(); ctx.shadowColor = '#ffe14a'; ctx.shadowBlur = 20; }
+    A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 10); }, s === 'owned' ? col : s === 'open' ? '#efe3c6' : '#b8ab92', pick ? 5 : 3);
+    if (pick) ctx.restore();
+    const ink = s === 'owned' ? '#fff3dc' : A.INK;
+    A.outlinedText(ctx, n.name.toUpperCase(), r.x + 12, r.y + 18, 18, s === 'owned' ? '#fff3dc' : '#fff', 'left', FONT, A.INK, 4);
+    body(s === 'owned' ? 'UNLOCKED' : `TIER ${n.tier} · ${sk.costs[n.tier]} PTS`, r.x + r.w - 10, r.y + 16, 12, ink, 'right');
+    ctx.font = `13px ${A.BODY}`;
+    A.wrap(ctx, n.txt, r.w - 24).slice(0, 2).forEach((l, i) => body(l, r.x + 12, r.y + 42 + i * 16, 13, ink));
+    body(pick ? 'TAP AGAIN TO UNLOCK' : WHERE_TAG[n.where], r.x + 12, r.y + r.h - 10, 11, pick ? '#a8201a' : (s === 'owned' ? '#fff3dc' : '#5a4a3a'));
+  }
+  const canRespec = sk.unlocked.length > 0;
+  button(KIT_BTN.respec, kitState.pick === 'respec' ? 'TAP AGAIN: RESPEC' : sk.free_respec ? 'RESPEC · FREE THIS SEASON' : `RESPEC · ${sk.respec_price} CAPS`, '#6a5a4a', canRespec, kitState.pick === 'respec', 17);
+  // Stims and trophies
+  A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(938, 90, 334, 540, 12); }, '#efe3c6', 4);
+  A.outlinedText(ctx, 'STIMS', 1105, 118, 22, '#fff3dc', 'center', FONT, A.INK, 4);
+  ['power', 'speed', 'endurance'].forEach((k, i) => {
+    const r = stimRow(k, i), st = live.st.stims[k];
+    A.outlinedText(ctx, `${k.toUpperCase()} STIM`, r.x, r.y + 14, 18, '#fff', 'left', FONT, A.INK, 4);
+    body(STIM_INFO[k], r.x, r.y + 38, 12.5, A.INK);
+    body(st.active ? `ACTIVE: next ${st.active} duel${st.active > 1 ? 's' : ''}` : `In kit: ${st.have}`, r.x, r.y + 58, 13, st.active ? '#3aa040' : '#5a4a3a');
+    button(stimBtn(k, i), 'USE', '#d9682b', st.have > 0 && !st.active && !live.busy, false, 18);
+  });
+  A.outlinedText(ctx, 'TROPHIES', 1105, 420, 22, '#fff3dc', 'center', FONT, A.INK, 4);
+  const tr = live.st.trophies || [];
+  if (!tr.length) body('Venue cards and badges from your ledger land here.', 956, 452, 13, '#5a4a3a');
+  tr.slice(0, 7).forEach((t, i) => {
+    body(t.name, 956, 452 + i * 24, 15, A.INK);
+    body(`${t.tier ? t.tier.toUpperCase() + ' · ' : ''}${t.date || ''}`, 1254, 452 + i * 24, 11, '#5a4a3a', 'right');
+  });
+  if (live.msg || live.busy) A.outlinedText(ctx, live.busy ? 'Saving...' : live.msg, 640, 666, 17, '#ffe14a', 'center', FONT, A.INK, 4);
+  else A.outlinedText(ctx, 'Points come from your training, written by Home Assistant each evening. Tap a skill twice to unlock it.', 640, 666, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+  button(KIT_BTN.back, 'BACK', '#6a5a4a', true, false, 22);
+  A.outlinedText(ctx, 'Esc: back', 640, 700, 14, '#fff3dc', 'center', FONT, A.INK, 3);
 }
 
 // ---- Scene table ---------------------------------------------------------------------------------
@@ -978,6 +1099,7 @@ const scenes = {
         if (scene === 'title' && inside(TITLE_BTN.fight, m.x, m.y)) startMulligan();
         else if (scene === 'title' && inside(TITLE_BTN.deck, m.x, m.y)) goDeck();
         else if (scene === 'title' && live.on && inside(TITLE_BTN.shop, m.x, m.y)) goShop();
+        else if (scene === 'title' && live.on && inside(TITLE_BTN.kit, m.x, m.y)) goKit();
       }
       mouse.q.length = 0;
       if (scene !== 'title') return;
@@ -986,6 +1108,7 @@ const scenes = {
       if (pressed('ArrowLeft')) { chosenLeader = D.leaders[(i + 3) % 4].id; sfx.click(); }
       if (pressed('KeyD')) goDeck();
       else if (pressed('KeyS') && live.on) goShop();
+      else if (pressed('KeyK') && live.on) goKit();
       else if (pressed('Enter') || pressed('Space')) startMulligan();
     },
     draw() {
@@ -997,8 +1120,11 @@ const scenes = {
       button(TITLE_BTN.deck, 'EDIT DECK', '#2f8f9d', true, false, 22);
       if (live.on) {
         button(TITLE_BTN.shop, 'SHOP', '#3aa040', true, false, 22);
+        button(TITLE_BTN.kit, 'KIT', '#a06a20', true, false, 22);
         capsBadge();
-        A.outlinedText(ctx, 'Enter: fight  D: deck  S: shop', 1156, 632, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+        const kl = kitLine();
+        if (kl) A.outlinedText(ctx, kl, 640, 578, 15, '#8fe33a', 'center', FONT, A.INK, 3);
+        A.outlinedText(ctx, 'Enter: fight  D: deck  S: shop  K: kit', 1180, 676, 12, '#fff3dc', 'center', FONT, A.INK, 3);
       } else A.outlinedText(ctx, 'Enter: fight   D: deck   Arrows: leader', 1070, 632, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[0], 640, 686, 14, '#fff3dc', 'center', FONT, A.INK, 3);
       A.outlinedText(ctx, CONTROLS[1], 640, 706, 14, '#fff3dc', 'center', FONT, A.INK, 3);
@@ -1028,7 +1154,11 @@ const scenes = {
         const have = owned(c.id);
         A.drawCard(ctx, r.x, r.y, r.w, c, { dim: n >= have, glow: n ? '#ffe14a' : null });
         if (!have) { ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h / 2); ctx.rotate(-0.35); A.outlinedText(ctx, 'NOT OWNED', 0, 0, 17, '#e8322b', 'center', FONT, A.INK, 4); ctx.restore(); }
-        else if (live.on) A.outlinedText(ctx, `OWN ${have}`, r.x + r.w / 2, r.y + r.h + 11, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+        else if (live.on) {
+          const lv = (mastery(c.id) || {}).level || 0;
+          A.outlinedText(ctx, `OWN ${have}`, r.x + r.w / 2 - lv * 5, r.y + r.h + 11, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+          for (let k = 0; k < lv; k++) A.inkFill(ctx, () => { ctx.beginPath(); ctx.arc(r.x + r.w / 2 + 26 + k * 10 - lv * 5, r.y + r.h + 10, 4, 0, 7); }, '#f2c33a', 2);
+        }
         if (n) { A.inkFill(ctx, () => A.burstPath(ctx, r.x + r.w - 6, r.y + 8, 16, 11, 7), '#ffe14a', 2.5); A.outlinedText(ctx, `${n}`, r.x + r.w - 6, r.y + 9, 18, A.INK, 'center', FONT, '#fff', 2); }
       });
       A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(940, 60, 330, 540, 12); }, '#efe3c6', 4);
@@ -1053,14 +1183,26 @@ const scenes = {
       for (const m of mouse.q) if (m.t === 'up' && !m.moved) {
         if (inside(SHOP_BTN.RR, m.x, m.y)) buyCrate('RR');
         else if (inside(SHOP_BTN.VR, m.x, m.y)) buyCrate('VR');
+        else if (inside(SHOP_BTN.rare_cache, m.x, m.y)) buyPack('rare_cache');
+        else if (inside(SHOP_BTN.hoard, m.x, m.y)) buyPack('hoard');
         else if (inside(SHOP_BTN.back, m.x, m.y)) scene = 'title';
       }
       mouse.q.length = 0;
       if (pressed('Digit1')) buyCrate('RR');
       else if (pressed('Digit2')) buyCrate('VR');
+      else if (pressed('Digit3')) buyPack('rare_cache');
+      else if (pressed('Digit4')) buyPack('hoard');
       else if (pressed('Escape')) scene = 'title';
     },
     draw() { drawShop(); },
+  },
+  kit: {
+    update() {
+      for (const m of mouse.q) if (m.t === 'up' && !m.moved) kitTap(m.x, m.y);
+      mouse.q.length = 0;
+      if (pressed('Escape')) scene = 'title';
+    },
+    draw() { drawKit(); },
   },
   mulligan: {
     update(dt) {
@@ -1080,6 +1222,7 @@ const scenes = {
       ctx.drawImage(A.paper(W, H), 0, 0, W, H);
       const you = D.leaderById[S.p[YOU].leader], ai = D.leaderById[S.p[AI].leader];
       A.outlinedText(g, `${you.name.toUpperCase()}  VS  ${ai.name.toUpperCase()}`, 640, 50, 40, '#fff3dc', 'center', FONT, A.INK, 7);
+      if (kitLine()) A.outlinedText(g, kitLine(), 640, 172, 14, '#8fe33a', 'center', FONT, A.INK, 3);
       if (t < 1.5) { // the coin flip
         const sq = Math.abs(Math.cos(t * 14 * (1 - t / 1.8)));
         g.save(); g.translate(640, 330 - Math.sin(Math.min(1, t / 1.2) * Math.PI) * 120); g.scale(1, Math.max(0.08, sq));
@@ -1191,6 +1334,7 @@ function timer() { if (document.visibilityState === 'visible' && clock.now() - l
 window.game = {
   get scene() { return scene; },
   get state() { return state; },
+  get live() { return live; },
   press(code) { hit.add(code); },
   hold(code, on) { on ? down.add(code) : down.delete(code); },
   get events() { return events; },
