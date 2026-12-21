@@ -223,6 +223,24 @@ async function buyCrate(f) {
   catch (e) { live.msg = e.message; sfx.nope(); }
   live.busy = false;
 }
+async function reportFight(r) {
+  state.capsMsg = 'Reporting the fight...';
+  const S = state.S, dealt = Math.max(0, state.foeHp0 - S.p[AI].hp);
+  try {
+    const res = await api('api/fight/end', { fight: state.fight.fight, won: r.winner === YOU, dealt, leader: S.p[YOU].leader, turns: r.turns, cards: S.p[YOU].stats.cards });
+    liveSet(res.state); wl.st = res.map; setRoutes(res.map.routes);
+    state.capsMsg = res.msg || (r.winner === YOU ? 'Won' : state.fight.kind === 'raid' ? `${dealt} damage to the raid boss` : 'It got away: try again before it moves on');
+  } catch (e) { state.capsMsg = `Not recorded: ${e.message}`; }
+}
+async function startFight(kind, ref) {
+  if (wl.busy || !live.on) return;
+  wl.busy = true; wl.msg = '';
+  try {
+    const f = await api('api/fight/start', { kind, ref });
+    state = newDuelState(chosenLeader, f); state.S.ev.length = 0; scene = 'mulligan'; sfx.coin();
+  } catch (e) { wl.msg = e.message; sfx.nope(); }
+  wl.busy = false;
+}
 async function reportDuel(r) {
   if (!live.on) return;
   state.capsMsg = 'Checking the ledger...';
@@ -242,12 +260,19 @@ function deckFor(leader) { const d = savedDecks[leader]; return validDeck(leader
 
 // ---- Scenes ---------------------------------------------------------------------------
 let scene, state;
-function newDuelState(leader) {
+// fight: a map fight from the server ({ fight, kind, foe, mods }), or null for an ordinary duel.
+function newDuelState(leader, fight = null) {
   const R = E.rulesFromConfig(CONFIG);
-  const rivals = D.leaders.filter(l => l.f !== D.leaderById[leader].f);
-  const rival = rivals[Math.floor(rng() * rivals.length)].id;
-  const S = E.newDuel(R, { leader, deck: deckFor(leader), mods: live.on ? live.st.mods : null }, { leader: rival, deck: D.decks[rival].slice() }, Math.floor(rng() * 2147483647));
+  let rival, rdeck, rmods;
+  if (fight && D.leaderById[fight.foe]) { rival = fight.foe; rdeck = D.leaderById[rival].deck.slice(); rmods = fight.mods; }
+  else {
+    fight = null;
+    const rivals = D.leaders.filter(l => l.f !== D.leaderById[leader].f);
+    rival = rivals[Math.floor(rng() * rivals.length)].id; rdeck = D.decks[rival].slice();
+  }
+  const S = E.newDuel(R, { leader, deck: deckFor(leader), mods: live.on ? live.st.mods : null }, { leader: rival, deck: rdeck, mods: rmods }, Math.floor(rng() * 2147483647));
   return {
+    fight, foeHp0: S.p[AI].hp,
     t: 0, S, gained: '', score: 0,
     queue: [], cur: null, curT: 0, curDur: 0,
     floats: [], puffs: [], ghosts: new Map(), disp: new Map(), lunge: null, splash: null, banner: null, shake: 0,
@@ -1132,7 +1157,10 @@ const MAP_BTN = { back: { x: 16, y: 656, w: 130, h: 52 }, zin: { x: 862, y: 96, 
 const KIND_LABEL = { village: 'Village', town: 'Town', fort: 'Ruin', rail: 'Rail halt', air: 'Airstrip', beacon: 'Beacon', wild: 'Wild ground', spot: 'Landmark' };
 const KIND_COL = { village: '#efe3c6', town: '#fff3dc', fort: '#d9682b', rail: '#9aa0a2', air: '#7fd0ff', beacon: '#ffe14a', wild: '#8fe33a', spot: '#e86ad9' };
 const LANDMARK = new Set(['fort', 'rail', 'air', 'beacon', 'wild', 'spot']);
-const wl = { data: null, st: null, view: null, sel: null, msg: '', busy: false, routes: [], regionImg: null, fog: null, loading: false };
+const wl = { data: null, st: null, view: null, sel: null, pick: null, tab: 'week', msg: '', busy: false, routes: [], regionImg: null, fog: null, loading: false };
+const MAP_TAB = { week: { x: 944, y: 92, w: 154, h: 34 }, regions: { x: 1106, y: 92, w: 154, h: 34 } };
+const regionRow = i => ({ x: 944, y: 146 + i * 30 - 14, w: 320, h: 28 });
+const foeName = id => (D.leaderById[id] || { name: id }).name;
 
 function decodePoly(s) {
   const pts = []; let i = 0, lat = 0, lon = 0;
@@ -1177,7 +1205,7 @@ async function loadMap() {
   } catch (e) { wl.msg = 'Map: ' + e.message; }
   wl.loading = false;
 }
-function goMap() { wl.sel = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
+function goMap() { wl.sel = null; wl.pick = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
 // Each region's colour on a coarse grid, drawn under the land clip.
 function regionRaster(d) {
   const [lo0, la0, lo1, la1] = d.bbox, cw = 240, ch = 200, c = document.createElement('canvas');
@@ -1243,7 +1271,17 @@ function mapTap(x, y) {
   if (inside(MAP_BTN.zout, x, y)) { mapZoom(1 / 1.6); return; }
   if (inside(MAP_BTN.fit, x, y)) { mapFit(); return; }
   if (wl.sel && inside(MAP_BTN.claim, x, y)) { mapClaim(wl.sel); return; }
-  if (!inside(MAP_VIEW, x, y) || !wl.data || !wl.view) return;
+  if (wl.pick && inside(MAP_BTN.claim, x, y)) { pickAct(wl.pick); return; }
+  const st = wl.st;
+  if (!wl.sel && !wl.pick && st) {
+    for (const k of ['week', 'regions']) if (inside(MAP_TAB[k], x, y)) { wl.tab = k; sfx.click(); return; }
+    if (wl.tab === 'week' && inside(RAID_BTN, x, y)) { startFight('raid', null); return; }
+    if (wl.tab === 'regions') for (let i = 0; i < st.regions.length; i++) if (inside(regionRow(i), x, y)) { wl.pick = { t: 'boss', r: i }; sfx.click(); return; }
+  }
+  if (!inside(MAP_VIEW, x, y) || !wl.data || !wl.view) { if (x > 930 && (wl.sel || wl.pick) && y < 140) { wl.sel = null; wl.pick = null; } return; }
+  const pk = overlayAt(x, y);
+  if (pk) { wl.pick = pk; wl.sel = null; wl.msg = ''; sfx.click(); return; }
+  wl.pick = null;
   let best = null, bd = 22;
   for (const p of wl.data.list) {
     const [sx, sy] = toScreen(p.x, p.y), d = Math.hypot(sx - x, sy - y);
@@ -1259,6 +1297,125 @@ async function mapClaim(p) {
     wl.st = r.map; setRoutes(r.map.routes); liveSet(r.state); wl.msg = `+${r.caps} caps: ${p.name} found`; sfx.power();
   } catch (e) { wl.msg = e.message; sfx.nope(); }
   wl.busy = false;
+}
+// ---- Things on the map besides places: encounters, caches, the raid stronghold, region bosses --------
+const RAID_BTN = { x: 952, y: 226, w: 304, h: 40 };
+function overlayAt(x, y) {
+  const st = wl.st; if (!st || !wl.view) return null;
+  const near = (lat, lon, r = 20) => { const [px, py] = proj(lat, lon), [sx, sy] = toScreen(px, py); return Math.hypot(sx - x, sy - y) < r; };
+  for (const e of st.encounters || []) if (near(e.lat, e.lon)) return { t: 'enc', e };
+  const sh = st.raid && st.raid.stronghold; if (sh && near(sh.lat, sh.lon, 22)) return { t: 'raid' };
+  for (const c of (st.week && st.week.caches) || []) {
+    const [lat, lon] = c.found ? [c.lat, c.lon] : c.hint, [px, py] = proj(lat, lon), [sx, sy] = toScreen(px, py);
+    if (Math.hypot(sx - x, sy - y) < Math.max(18, c.found ? 0 : c.r * wl.view.s)) return { t: 'cache', c };
+  }
+  if (wl.view.s < 0.03) for (let i = 0; i < wl.data.regions.length; i++) { const r = wl.data.regions[i]; const [sx, sy] = toScreen(r.x, r.y); if (Math.hypot(sx - x, sy - y - 34) < 16) return { t: 'boss', r: i }; }
+  return null;
+}
+function pickAct(pk) {
+  if (pk.t === 'enc') startFight('encounter', pk.e.id);
+  else if (pk.t === 'raid') startFight('raid', null);
+  else if (pk.t === 'boss') startFight('boss', pk.r);
+}
+function drawOverlays(g, t) {
+  const st = wl.st, v = wl.view; if (!st) return;
+  const at = (lat, lon) => { const [px, py] = proj(lat, lon); return toScreen(px, py); };
+  for (const c of (st.week && st.week.caches) || []) {
+    if (c.found) { const [sx, sy] = at(c.lat, c.lon); chestIcon(g, sx, sy, true); continue; }
+    const [sx, sy] = at(c.hint[0], c.hint[1]), r = Math.max(10, c.r * v.s);
+    g.save(); g.setLineDash([7, 6]); g.lineDashOffset = -t * 12; g.strokeStyle = '#ffe14a'; g.lineWidth = 3; g.beginPath(); g.arc(sx, sy, r, 0, 7); g.stroke();
+    g.fillStyle = 'rgba(255,225,74,0.12)'; g.fill(); g.restore();
+    chestIcon(g, sx, sy, false);
+  }
+  const sh = st.raid && st.raid.stronghold;
+  if (sh) {
+    const [sx, sy] = at(sh.lat, sh.lon);
+    g.save(); g.shadowColor = '#e8322b'; g.shadowBlur = st.raid.won ? 0 : 12 + Math.sin(t * 3) * 6;
+    A.inkFill(g, () => { g.beginPath(); g.moveTo(sx - 12, sy + 10); g.lineTo(sx - 12, sy - 8); g.lineTo(sx - 7, sy - 8); g.lineTo(sx - 7, sy - 13); g.lineTo(sx - 2, sy - 13); g.lineTo(sx - 2, sy - 8); g.lineTo(sx + 2, sy - 8); g.lineTo(sx + 2, sy - 13); g.lineTo(sx + 7, sy - 13); g.lineTo(sx + 7, sy - 8); g.lineTo(sx + 12, sy - 8); g.lineTo(sx + 12, sy + 10); g.closePath(); }, st.raid.won ? '#8a7a68' : '#a8201a', 2.5);
+    g.restore();
+    if (v.s > 0.006) A.outlinedText(g, sh.done ? 'STORMED' : 'STRONGHOLD', sx, sy + 26, 12, '#ffb0a0', 'center', FONT, A.INK, 3);
+  }
+  for (const e of st.encounters || []) {
+    const [sx, sy] = at(e.lat, e.lon), bob = Math.sin(t * 4 + e.id) * 2;
+    g.save(); g.shadowColor = '#e8322b'; g.shadowBlur = 10;
+    A.inkFill(g, () => A.burstPath(g, sx, sy + bob, 14, 9, 7, 0.1), '#e8322b', 2.5); g.restore();
+    A.outlinedText(g, '!', sx, sy + bob + 1, 16, '#fff', 'center', FONT, A.INK, 3);
+  }
+  if (v.s < 0.03) wl.data.regions.forEach((r, i) => {
+    const b = st.regions[i] && st.regions[i].boss; if (!b) return;
+    const [sx, sy] = toScreen(r.x, r.y), y = sy + 34;
+    const col = b.won ? '#8a7a68' : b.unlocked ? '#a04ad9' : 'rgba(60,40,30,0.7)';
+    g.save(); if (b.unlocked && !b.won) { g.shadowColor = '#d08aff'; g.shadowBlur = 10 + Math.sin(t * 4) * 5; }
+    A.inkFill(g, () => { g.beginPath(); g.moveTo(sx - 11, y + 6); g.lineTo(sx - 12, y - 7); g.lineTo(sx - 5, y - 1); g.lineTo(sx, y - 10); g.lineTo(sx + 5, y - 1); g.lineTo(sx + 12, y - 7); g.lineTo(sx + 11, y + 6); g.closePath(); }, col, 2);
+    g.restore();
+  });
+}
+function chestIcon(g, sx, sy, open) {
+  A.inkFill(g, () => { g.beginPath(); g.roundRect(sx - 9, sy - 4, 18, 11, 2); }, open ? '#8a6a3a' : '#c8943a', 2);
+  A.inkFill(g, () => { g.beginPath(); open ? g.roundRect(sx - 9, sy - 13, 18, 6, 2) : g.roundRect(sx - 10, sy - 9, 20, 7, 3); }, open ? '#a8843a' : '#f2c33a', 2);
+  if (open) { g.fillStyle = '#ffe14a'; g.beginPath(); g.arc(sx, sy - 2, 3, 0, 7); g.fill(); }
+}
+function bar(x, y, w, h, f, col, txt) {
+  A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); }, '#4a3a2e', 2.5);
+  if (f > 0) { ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x + 2, y + 2, Math.max(h - 4, (w - 4) * Math.min(1, f)), h - 4, (h - 4) / 2); ctx.fill(); }
+  if (txt) A.outlinedText(ctx, txt, x + w / 2, y + h / 2 + 1, Math.min(13, h - 2), '#fff', 'center', FONT, A.INK, 3);
+}
+function drawWeek(X) {
+  const g = ctx, st = wl.st, R = st.raid, wk = st.week;
+  if (R) {
+    const red = R.won ? '#3aa040' : '#e8322b';
+    A.outlinedText(g, `RAID: ${foeName(R.boss).toUpperCase()}`.slice(0, 28), X + 160, 146, 17, R.won ? '#c8ff9a' : '#ffb0a0', 'center', FONT, A.INK, 4);
+    bar(X + 6, 160, 304, 20, R.hp / R.max, red, R.won ? 'BEATEN' : `${R.hp} / ${R.max} HP · PHASE ${R.phase}`);
+    body(R.race ? `Race day: ${R.race[1]} lands the last blow` : `Planned sessions this week hit it: ${R.training} dmg`, X + 6, 194, 12, A.INK);
+    const shn = R.stronghold ? R.stronghold.name.split(',')[0].slice(0, 24) : '';
+    body(R.stronghold ? (R.stronghold.done ? `Stronghold ${shn}: stormed` : `Run within 1 km of ${shn}: +50`) : 'No stronghold near your runs yet', X + 6, 212, 12, '#5a4a3a');
+    button(RAID_BTN, R.won ? 'RAID BEATEN' : R.tried_today ? 'NEXT RAID DUEL TOMORROW' : wl.busy ? '...' : `RAID DUEL (BOSS ${Math.min(R.hp, 40)} HP)`, R.won ? '#3aa040' : '#a8201a', R.can_fight && !wl.busy, R.can_fight, 15);
+  }
+  const b = wk.bounty, unit = b.kind === 'backroad' || b.kind === 'newground' ? ' km' : '';
+  body('BOUNTY', X + 6, 290, 14, A.INK); body(`+${b.caps}`, X + 312, 290, 14, '#3aa040', 'right');
+  body(b.txt, X + 6, 310, 12, A.INK);
+  bar(X + 6, 322, 304, 16, b.progress / b.target, '#f2a020', b.done ? 'DONE' : `${b.progress} / ${b.target}${unit}`);
+  const nf = wk.caches.filter(c => c.found).length;
+  body('TREASURE CACHES', X + 6, 360, 14, A.INK); body(`${nf} / ${wk.caches.length}`, X + 312, 360, 14, '#c8943a', 'right');
+  body(wk.caches.length ? 'Gold circles, off the main roads: run through' : 'Caches appear once a run is read', X + 6, 378, 12, '#5a4a3a');
+  if (wk.caches.length) body(`within ${wk.cache_find_m} m of the hidden spot. Gone at week end.`, X + 6, 394, 12, '#5a4a3a');
+  const n = (st.encounters || []).length;
+  body('ENCOUNTERS', X + 6, 420, 14, A.INK); body(String(n), X + 312, 420, 14, '#e8322b', 'right');
+  body(n ? 'Red marks on your routes: tap one to fight.' : 'Your next run brings one.', X + 6, 438, 12, '#5a4a3a');
+  const r = (st.runs || [])[0];
+  body('LAST RUN', X + 6, 466, 14, A.INK);
+  if (r) {
+    body(r.name.slice(0, 34), X + 6, 484, 12, A.INK); body(`+${r.caps}`, X + 312, 484, 13, '#3aa040', 'right');
+    body(`${r.km.toFixed(1)} km · ${r.backroad_km.toFixed(1)} back roads · ${r.new_km.toFixed(1)} new`, X + 6, 502, 12, '#5a4a3a');
+  } else body('None read yet.', X + 6, 484, 12, '#5a4a3a');
+  body(`Trading posts: ${st.discount}% off packs`, X + 6, 530, 12, A.INK);
+  body(`${wk.days_left} day${wk.days_left === 1 ? '' : 's'} left this week · ${st.routes.length} runs read`, X + 6, 630, 11, '#5a4a3a');
+}
+function drawPick(X) {
+  const g = ctx, st = wl.st, pk = wl.pick, d = wl.data;
+  const portrait = id => { const F = D.leaderById[id]; if (F) g.drawImage(A.figureCanvas(F.art, false), X + 200, 136, 112, 112); };
+  let title = '', lines = [], act = null, actOn = false;
+  if (pk.t === 'enc') {
+    const e = pk.e, R = d.regions[e.region];
+    title = foeName(e.foe); portrait(e.foe);
+    lines = ['Encounter', `${R.name}, tier ${e.tier}`, `Win: +${e.caps} caps`, e.card ? `and a ${e.card} card` : 'Run more back roads for', e.card ? '(a back-roads run)' : 'a card next time', `Moves on ${e.expires}`];
+    act = wl.busy ? '...' : 'FIGHT'; actOn = !wl.busy;
+  } else if (pk.t === 'cache') {
+    const c = pk.c; title = 'TREASURE CACHE';
+    lines = c.found ? [`Dug up near ${c.near}`, '+30 caps and a card'] : ['Buried somewhere in the gold', 'circle, away from the main roads.', `Run within ${st.week.cache_find_m} m to dig it up:`, '30 caps and a card', '(5% legendary).', 'Gone when the week ends.'];
+  } else if (pk.t === 'raid') {
+    const R = st.raid; title = foeName(R.boss); portrait(R.boss);
+    lines = [R.race ? 'Race-day raid boss' : 'This week\'s raid boss', `${R.hp} / ${R.max} HP, phase ${R.phase}`, 'Sessions on your plan hit it;', 'a duel lands the last blow.', R.stronghold ? (R.stronghold.done ? 'Stronghold stormed' : `Run past ${R.stronghold.name.split(',')[0].slice(0, 24)}`) : '', R.stronghold && !R.stronghold.done ? 'for 50 caps and 25 damage' : ''];
+    act = R.won ? 'BEATEN' : R.tried_today ? 'TOMORROW' : 'RAID DUEL'; actOn = R.can_fight && !wl.busy;
+  } else if (pk.t === 'boss') {
+    const R = d.regions[pk.r], s = st.regions[pk.r], b = s.boss; title = R.boss; portrait(b.foe);
+    lines = [`Boss of ${R.name}`, `Tier ${R.tier}`, `Renown ${s.renown} / ${s.need}`, `Win: +${b.reward[0]} caps`, `and a ${b.reward[1]} card`, b.won ? 'Beaten' : !b.unlocked ? 'Find places, win encounters and' : b.tried_today ? 'One try a day: back tomorrow' : 'Ready to fight', !b.won && !b.unlocked ? 'dig up caches here to unlock' : ''];
+    act = b.won ? 'BEATEN' : !b.unlocked ? 'LOCKED' : b.tried_today ? 'TOMORROW' : 'FIGHT'; actOn = b.unlocked && !b.won && !b.tried_today && !wl.busy;
+  }
+  A.outlinedText(g, title.toUpperCase().slice(0, 26), X + 160, 118, 19, '#fff', 'center', FONT, A.INK, 4);
+  lines.forEach((l, i) => body(l, X + 6, 154 + i * 24, 13, A.INK));
+  if (act) button(MAP_BTN.claim, act, '#a8201a', actOn, actOn, 22);
+  body('Tap the map to close', X + 6, 572, 12, '#5a4a3a');
 }
 function placeIcon(g, p, sx, sy, found, dim) {
   const col = found ? KIND_COL[p.kind] : dim ? 'rgba(40,30,22,0.6)' : '#b8ab92';
@@ -1327,6 +1484,7 @@ function drawMap() {
       if (v.s > 0.006) placeIcon(g, p, sx, sy, false, false);
     } else placeIcon(g, p, sx, sy, found, !found);
   }
+  drawOverlays(g, t);
   // labels last, most important first, without overlaps
   if (v.s < 0.03) for (const r of d.regions) { const [sx, sy] = toScreen(r.x, r.y); label(r.name.toUpperCase(), sx, sy, 18, '#fff3dc'); label(`TIER ${r.tier}`, sx, sy + 18, 13, r.colour); }
   for (const p of order) {
@@ -1365,18 +1523,24 @@ function drawMapSide() {
     lines.forEach((l, i) => body(l, X + 6, 154 + i * 26, 14, i === 1 && isNear(p) && !found ? '#a8201a' : A.INK));
     if (!found) button(MAP_BTN.claim, wl.busy ? 'CLAIMING...' : st.phone || isNear(p) ? 'CLAIM: I WAS HERE' : 'CLAIM', '#d9682b', !wl.busy, isNear(p), 20);
     body(isNear(p) ? 'A route passed just outside the ring.' : st.phone ? 'Claim uses your phone\'s location now.' : '', X + 6, 572, 12, '#5a4a3a');
-  } else {
-    A.outlinedText(g, `${Object.keys(st.found).length} / ${st.total} PLACES FOUND`, X + 160, 116, 20, '#fff', 'center', FONT, A.INK, 4);
-    d.regions.forEach((r, i) => {
-      const y = 146 + i * 30, s = st.regions[i];
-      A.inkFill(g, () => { g.beginPath(); g.arc(X + 10, y, 7, 0, 7); }, r.colour, 2);
-      body(r.name, X + 24, y + 1, 14, A.INK);
-      body(`T${r.tier} · ${s.found}/${s.total}`, X + 312, y + 1, 12, '#5a4a3a', 'right');
-    });
-    body('RECENT FINDS', X + 6, 456, 14, A.INK);
-    if (!st.recent.length) body(st.routes.length ? 'No finds yet: try a new route.' : 'No runs read yet.', X + 6, 480, 13, '#5a4a3a');
-    st.recent.slice(0, 5).forEach((f, i) => { body(f.name, X + 6, 480 + i * 22, 13, A.INK); body(`+${f.caps}`, X + 312, 480 + i * 22, 13, '#3aa040', 'right'); });
-    body(`${st.routes.length} run${st.routes.length === 1 ? '' : 's'} read · bosses arrive in a later update`, X + 6, 630, 11, '#5a4a3a');
+  } else if (wl.pick) drawPick(X);
+  else {
+    button(MAP_TAB.week, 'THIS WEEK', wl.tab === 'week' ? '#d9682b' : '#6a5a4a', true, false, 15);
+    button(MAP_TAB.regions, 'REGIONS', wl.tab === 'regions' ? '#d9682b' : '#6a5a4a', true, false, 15);
+    if (wl.tab === 'week') drawWeek(X);
+    else {
+      d.regions.forEach((r, i) => {
+        const y = 146 + i * 30, s = st.regions[i], b = s.boss;
+        A.inkFill(g, () => { g.beginPath(); g.arc(X + 10, y, 7, 0, 7); }, r.colour, 2);
+        body(r.name, X + 24, y + 1, 14, A.INK);
+        body(`${s.found}/${s.total} · ${b.won ? 'BOSS DOWN' : b.unlocked ? 'BOSS READY' : `renown ${s.renown}/${s.need}`}`, X + 312, y + 1, 11, b.won ? '#3aa040' : b.unlocked ? '#a04ad9' : '#5a4a3a', 'right');
+      });
+      body(`${Object.keys(st.found).length} / ${st.total} places found · tap a region for its boss`, X + 6, 456, 12, A.INK);
+      body('RECENT FINDS', X + 6, 482, 14, A.INK);
+      if (!st.recent.length) body(st.routes.length ? 'No finds yet: try a new route.' : 'No runs read yet.', X + 6, 504, 13, '#5a4a3a');
+      st.recent.slice(0, 5).forEach((f, i) => { body(f.name, X + 6, 504 + i * 22, 13, A.INK); body(`+${f.caps}`, X + 312, 504 + i * 22, 13, '#3aa040', 'right'); });
+      body('Region milestones at 10, 25, 50 and 100% found', X + 6, 630, 11, '#5a4a3a');
+    }
   }
   if (wl.msg) A.outlinedText(g, wl.msg, 540, 664, 15, '#ffe14a', 'center', FONT, A.INK, 4);
 }
@@ -1628,7 +1792,7 @@ const scenes = {
         state.gained = S.winner === YOU ? 'VICTORY!' : S.winner === 'draw' ? 'DRAW' : 'DEFEAT';
         state.score = S.winner === YOU ? 1 : 0;
         events.push({ type: 'over', winner: S.winner });
-        state.capsMsg = ''; reportDuel(state.results);
+        state.capsMsg = ''; if (state.fight) reportFight(state.results); else reportDuel(state.results);
         scene = 'results';
       }
     },
@@ -1641,12 +1805,12 @@ const scenes = {
   results: {
     update() {
       for (const m of mouse.q) if (m.t === 'up' && !m.moved) {
-        if (inside(RES_BTN.again, m.x, m.y)) startMulligan();
+        if (inside(RES_BTN.again, m.x, m.y)) { if (state.fight) goMap(); else startMulligan(); }
         else if (inside(RES_BTN.leader, m.x, m.y)) scene = 'title';
         else if (inside(RES_BTN.deck, m.x, m.y)) goDeck();
       }
       mouse.q.length = 0;
-      if (pressed('Enter') || pressed('KeyR')) startMulligan();
+      if (pressed('Enter') || pressed('KeyR')) { if (state.fight) goMap(); else startMulligan(); }
       else if (pressed('KeyL')) scene = 'title';
       else if (pressed('KeyD')) goDeck();
     },
@@ -1660,10 +1824,10 @@ const scenes = {
       const lines = [`Turns: ${r.turns}`, `Damage to the rival leader (Armour too): ${r.dmg}`, `Survivors wrecked: ${r.kills}`, `Mutations: ${r.muts}`, `Cards stripped: ${r.strips}`, `Leader goal: ${r.powered ? 'reached, power on' : 'not reached'}`];
       lines.forEach((l, i) => body(l, 430, 366 + i * 28, 18, A.INK));
       if (state.capsMsg) A.outlinedText(g, state.capsMsg, 640, 316, 22, '#ffe14a', 'center', FONT, A.INK, 5);
-      button(RES_BTN.again, 'REMATCH', '#d9682b', true, true, 28);
+      button(RES_BTN.again, state.fight ? 'TO THE MAP' : 'REMATCH', '#d9682b', true, true, state.fight ? 24 : 28);
       button(RES_BTN.leader, 'LEADERS', '#2f8f9d', true, false, 22);
       button(RES_BTN.deck, 'DECK', '#2f8f9d', true, false, 22);
-      A.outlinedText(g, 'Enter: rematch · L: leaders · D: deck', 640, 690, 15, '#fff3dc', 'center', FONT, A.INK, 3);
+      A.outlinedText(g, state.fight ? 'Enter: back to the map · L: leaders · D: deck' : 'Enter: rematch · L: leaders · D: deck', 640, 690, 15, '#fff3dc', 'center', FONT, A.INK, 3);
     },
   },
 };
@@ -1718,7 +1882,8 @@ function boot(saved) {
   scene = params.get('scene') || 'title';
   if (saved && saved.leader && D.leaderById[saved.leader]) chosenLeader = saved.leader;
   if (!params.get('scene') && saved && saved.S && saved.S.phase === 'play') { // a reload mid-duel picks the duel up again
-    state = newDuelState(chosenLeader); state.S = { ...saved.S, R: E.rulesFromConfig(CONFIG), ev: [], sim: false };
+    state = newDuelState(chosenLeader, saved.fight); state.S = { ...saved.S, R: E.rulesFromConfig(CONFIG), ev: [], sim: false };
+    if (saved.foeHp0) state.foeHp0 = saved.foeHp0;
     scene = 'play'; refreshIntents();
   }
   if (scene === 'play' && state.S.phase === 'mulligan') { E.mulligan(state.S, YOU, []); E.aiMulligan(state.S, AI); drain(); refreshIntents(); }
@@ -1727,7 +1892,7 @@ function boot(saved) {
   if (params.get('manual') === '1') drawFrame();
   else { requestAnimationFrame(frame); setInterval(timer, 50); }
 }
-window.claude?.hot?.snapshot?.(() => ({ leader: chosenLeader, S: scene === 'play' && state && state.S.phase === 'play' && !busy() ? { ...state.S, R: null, ev: [] } : null }));
+window.claude?.hot?.snapshot?.(() => ({ leader: chosenLeader, fight: state && state.fight, foeHp0: state && state.foeHp0, S: scene === 'play' && state && state.S.phase === 'play' && !busy() ? { ...state.S, R: null, ev: [] } : null }));
 window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
 </script>
 </body>

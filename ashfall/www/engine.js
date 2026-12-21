@@ -25,15 +25,19 @@ window.AshfallEngine = (() => {
   function rulesFromConfig(C) { const R = {}; for (const k in C) if (C[k] && C[k].value !== undefined) R[k] = C[k].value; return R; }
   const def = id => D.byId[id];
   const leaderDef = p => D.leaderById[p.leader];
+  // A map foe borrows one of the four leaders' powers (its `power`); the four leaders use their own.
+  const pw = p => leaderDef(p).power || p.leader;
 
   // ---- set-up --------------------------------------------------------------------------------
-  // mods (the player's own, never the AI's): perks from the skill tree and Stims, e.g.
-  // { hardened, quartermaster, drill, ironWill, fleetFoot, stims: { power, speed, endurance } }.
+  // mods: the player's perks from the skill tree and Stims, e.g.
+  // { hardened, quartermaster, drill, ironWill, fleetFoot, stims: { power, speed, endurance } },
+  // and a map foe's boss rules: { bonusHp, hpNow (a raid boss's carried-over HP), armor, startBoard: [card ids] }.
   function newPlayer(R, leader, deck, mods) {
     mods = mods || {}; const st = mods.stims || {};
-    const maxHp = R.leader_hp + (st.endurance ? R.stim_endurance_hp : 0);
+    const maxHp = R.leader_hp + (st.endurance ? R.stim_endurance_hp : 0) + (mods.bonusHp | 0);
+    const hp = mods.hpNow > 0 ? Math.min(maxHp, mods.hpNow | 0) : maxHp;
     return {
-      leader, mods, maxHp, hp: maxHp, armor: mods.hardened ? R.perk_hardened_armour : 0, weapon: null, wAttacked: false,
+      leader, mods, maxHp, hp, armor: (mods.hardened ? R.perk_hardened_armour : 0) + (mods.armor | 0), weapon: null, wAttacked: false,
       ironUsed: false, fleetUsed: false, powerTurn: false, speedLeft: st.speed ? R.stim_speed_rush : 0,
       deck: deck.slice(), hand: [], board: [],
       water: 0, maxWater: 0, nextBonus: 0,
@@ -46,6 +50,7 @@ window.AshfallEngine = (() => {
     const S = { R, seed: (seed | 0) || 1, p: [newPlayer(R, a.leader, a.deck, a.mods), newPlayer(R, b.leader, b.deck, b.mods)],
       turn: 0, first: 0, turnNum: 0, phase: 'mulligan', winner: null, uid: 1, ev: [], sim: false };
     shuffle(S, S.p[0].deck); shuffle(S, S.p[1].deck);
+    S.p.forEach(p => { for (const id of p.mods.startBoard || []) if (def(id) && p.board.length < R.board_max) { const u = makeUnit(S, def(id)); u.sick = false; p.board.push(u); } });
     S.first = rnd(S) < 0.5 ? 0 : 1;
     emit(S, { e: 'coin', first: S.first });
     const second = 1 - S.first;
@@ -73,14 +78,14 @@ window.AshfallEngine = (() => {
   // ---- stats with auras ----------------------------------------------------------------------
   function effAtk(S, side, u) {
     const L = S.p[side]; let a = u.atk + u.bA;
-    if (L.powered && L.leader === 'kett' && u.rush) a += S.R.kett_power_attack;
-    if (L.powered && L.leader === 'sato' && u.type === 'Machine') a += S.R.sato_power_stats;
-    if (L.powered && L.leader === 'hale' && u.guard) a += S.R.hale_power_guard_attack;
+    if (L.powered && pw(L) === 'kett' && u.rush) a += S.R.kett_power_attack;
+    if (L.powered && pw(L) === 'sato' && u.type === 'Machine') a += S.R.sato_power_stats;
+    if (L.powered && pw(L) === 'hale' && u.guard) a += S.R.hale_power_guard_attack;
     return Math.max(0, a);
   }
   function effHp(S, side, u) {
     const L = S.p[side]; let h = u.hp + u.bH;
-    if (L.powered && L.leader === 'sato' && u.type === 'Machine') h += S.R.sato_power_stats;
+    if (L.powered && pw(L) === 'sato' && u.type === 'Machine') h += S.R.sato_power_stats;
     return h;
   }
   function cost(S, pi, id) {
@@ -100,7 +105,7 @@ window.AshfallEngine = (() => {
     p.water = p.maxWater + p.nextBonus; p.nextBonus = 0;
     p.strippedTurn = false; p.canteenTurn = false; p.wAttacked = false;
     emit(S, { e: 'turn', pi });
-    if (p.powered && p.leader === 'hale') gainArmor(S, pi, R.hale_power_armour);
+    if (p.powered && pw(p) === 'hale') gainArmor(S, pi, R.hale_power_armour);
     for (const u of p.board) { // a Survivor that lived through the rival's turn mutates now
       if (u.mutPending) mutate(S, pi, u);
       u.sick = false; u.attacked = false;
@@ -270,7 +275,7 @@ window.AshfallEngine = (() => {
     p.nextBonus += S.R.strip_water; p.strippedTurn = true; p.strips++; p.stats.strips++;
     emit(S, { e: 'strip', pi, id });
     addGoal(S, pi, 'strip', 1);
-    if (p.powered && p.leader === 'ilse') {
+    if (p.powered && pw(p) === 'ilse') {
       const op = 1 - pi;
       dealTo(S, pi, pick(S, [...refsOf(op, S.p[op].board), { side: op, uid: LEADER }]), S.R.ilse_power_damage);
     }

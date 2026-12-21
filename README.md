@@ -8,7 +8,7 @@ Open `ashfall/www/index.html` in a browser. Opened this way, every card is unloc
 
 ## Home Assistant App
 
-The `ashfall/` folder is a Home Assistant App (formerly called an add-on) with an **Ashfall** sidebar panel. It reads your caps from `todo.ashfall_ledger` and sells Scrap Crates, Rare Caches and Hoards. It keeps your card collection, saved decks and card mastery, and adds +20 caps to the ledger for your first duel win each day. The Kit screen spends your Endurance, Strength and Recovery points on a skill tree, and turns gym-drop Stims into one-duel boosts. The Map screen shows Norfolk and Suffolk under fog: your Strava runs clear it and find places that pay caps and cards. See `ashfall/DOCS.md` for details.
+The `ashfall/` folder is a Home Assistant App (formerly called an add-on) with an **Ashfall** sidebar panel. It reads your caps from `todo.ashfall_ledger` and sells Scrap Crates, Rare Caches and Hoards. It keeps your card collection, saved decks and card mastery, and adds +20 caps to the ledger for your first duel win each day. The Kit screen spends your Endurance, Strength and Recovery points on a skill tree, and turns gym-drop Stims into one-duel boosts. The Map screen shows Norfolk and Suffolk under fog: your Strava runs clear it and find places that pay caps and cards. Back roads and new ground pay more than the same old loop, and each week brings treasure caches, a bounty and a raid boss your planned sessions wear down; encounters and region bosses are fought as duels. See `ashfall/DOCS.md` for details.
 
 **Install:** Settings → Apps → App store → ⋮ → Repositories, then add this repository's URL. Home Assistant can only download a **public** repository. Or copy the `ashfall/` folder into the `addons` share (Samba or SSH app) and install it from **Local apps**.
 
@@ -35,7 +35,7 @@ Then open http://127.0.0.1:8099.
 | `ashfall/www/config.js` | Every tuning value (HP, Water, goals, AI depth and more) |
 | `ashfall/www/art.js` | Procedural comic-style art for figures and cards |
 | `ashfall/www/index.html` | Screens, input, animation and sound |
-| `ashfall/wasteland.py` | Map logic: Strava polylines, places along a route, what a find pays |
+| `ashfall/wasteland.py` | Map logic: Strava polylines, places along a route, back roads and new ground, caches, bounties, encounters, bosses and raids |
 | `ashfall/www/map.json` | Map data built by `tools/build_map.py` from GeoNames and Natural Earth |
 | `ashfall/server.py` | App server: ledger reads, save DB (SQLite), packs with the pity timer, gym drops, skill tree, Stims, decks, mastery, duel caps |
 | `brief.md` | The design brief this build follows |

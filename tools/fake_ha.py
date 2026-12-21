@@ -7,6 +7,7 @@ mkdir -p /tmp/ashfall && echo '{"activity_entity": "sensor.demo_recent_activity"
 ASHFALL_DEV=1 ASHFALL_DATA=/tmp/ashfall ASHFALL_HA_API=http://127.0.0.1:8123/api python3 ashfall/server.py
 then open http://127.0.0.1:8099
 """
+import datetime as _dt
 import json
 import os
 import sys
@@ -43,11 +44,11 @@ NORWICH_LOOP = [(52.6300, 1.2820), (52.6290, 1.2965), (52.6262, 1.3072), (52.622
                 (52.6170, 1.3150), (52.6121, 1.3186), (52.6180, 1.2950), (52.6300, 1.2820)]
 EAST_RUN = [(52.6262, 1.3072), (52.6300, 1.3300), (52.6333, 1.3500), (52.6280, 1.3800), (52.6200, 1.4000)]
 ENTITIES = {
-    'sensor.demo_recent_activity': run('9001', 'Evening Run', '2026-12-20T17:05:00+00:00', EAST_RUN),
+    'sensor.demo_recent_activity': run('9001', 'Evening Run', (_dt.date.today()).isoformat() + 'T07:05:00+00:00', EAST_RUN),
     'device_tracker.demo_phone': {'entity_id': 'device_tracker.demo_phone', 'state': 'away',
                                   'attributes': {'latitude': 52.6319, 'longitude': 1.3013, 'gps_accuracy': 15}},
 }
-HISTORY = [run('9000', 'Morning Run', '2026-12-18T07:30:00+00:00', NORWICH_LOOP)]
+HISTORY = [run('9000', 'Morning Run', (_dt.date.today() - _dt.timedelta(days=2)).isoformat() + 'T07:30:00+00:00', NORWICH_LOOP)]
 
 ITEMS = [
     entry(120, 'demo:1', 'session', '2026-12-18', '+120 caps · Easy run as planned'),

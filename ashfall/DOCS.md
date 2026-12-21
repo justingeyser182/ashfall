@@ -59,8 +59,58 @@ The **MAP** button opens Norfolk and Suffolk under fog. Your runs clear it.
   `input_number.ashfall_places_discovered`.
 - **Claim button**: a route that passed up to 200 m outside a place's ring can be claimed. With
   `tracker_entity` set (your phone's `device_tracker`), you can also claim a place while standing at it.
-- **Regions**: ten regions with fixed difficulty tiers 1 to 4. Region fights and bosses come in a later version.
+- **Regions**: ten regions with fixed difficulty tiers 1 to 4.
 - Scout's Eye clears fog 10% wider; Pathfinder adds 25 caps to every landmark find.
+
+### Off the main roads
+
+The map pays for going somewhere new, never for going further. Every reward below is capped per run or per
+week, so extra distance past the cap earns nothing.
+
+- **Back roads**: route more than 300 m from a major road (the A roads and motorways on the map) pays 2 caps
+  a km, up to 15 a run.
+- **New ground**: route through ground no run has covered before (cells about 280 m across) pays 3 caps a km,
+  up to 15 a run. Repeat a loop and it pays nothing here.
+- **Salvage**: passing a landmark you found in an earlier week pays 5 caps, up to 3 landmarks a run.
+- **Trading posts**: each town you have found takes 2% off packs, up to 20%.
+- These come as one ledger item per run (`run:<activity id>`), beside the finds item (`map:<activity id>`).
+
+### This week
+
+Each week (Monday to Sunday) brings:
+
+- **Treasure caches**: three caches buried at quiet places 2 to 12 km from the middle of your runs, at least
+  500 m from a major road. The map shows a 400 m gold circle with the cache somewhere inside; run within
+  150 m of it to dig it up: 30 caps and a card (60% Rare, 30% Relic, 5% Legendary). Unfound caches go at the
+  week's end.
+- **A bounty**: one of cover 10 km of back roads, run 8 km of new ground, find 3 new places, or pass through a
+  named village 3 to 10 km away. 60 to 75 caps.
+- **A raid**: a raid boss with 200 HP (The Scrap King, Mother Rust or The Warmonger in turn). Training items
+  in the ledger hit it: 25 for a session, 10 for a well-rested morning, 80 for a race or HYROX event, up to 2
+  hits a day. Game items (finds, duels, chests) and bonus items (badges, station tiers) don't count, and an
+  extra session pays nothing more than the plan's. Training alone can't take it below 10 HP: the last blow
+  must land in a **raid duel** (one a day), where the boss brings up to 40 of its HP and keeps any damage
+  you deal. It gets harder at two thirds and one third HP (Armour, then a minion and Iron Will). A run within
+  1 km of its **stronghold** (a ruin 3 to 15 km away) pays 50 caps and deals 25 damage. The chest: 200 caps on
+  a Monday, 20 fewer each day after (at least 80), and a Legendary card.
+- **Race-day raid**: set `race_day` to a date and name (`2027-01-21 HYROX Manchester Pro`). That week's boss
+  is The Gauntlet with 300 HP, and the race's event item in the ledger beats it outright.
+
+### Encounters and region bosses
+
+- **Encounters**: each run read within 3 days brings an encounter, waiting at its most remote point (a second
+  one halfway along a run with 3 km or more of back roads). Tap the red mark to fight it: a duel against a
+  regional foe, harder in higher tiers. A win pays 20 to 35 caps, plus a card when at least 40% of the run was
+  on back roads. Encounters wait 3 days; at most 3 at once.
+- **Renown**: each region counts 1 for every place found, 2 for every encounter won and 3 for every cache.
+- **Region bosses**: at 15 to 30 renown (by tier) the region's boss, from its folklore, will fight: The Iron
+  Bishop, Hound of the Marsh, The Lantern Man, The Hollow Reeve, Black Shuck, The Warren Beast, The Green
+  Children of Woolpit, The Fen Tiger, The Wild Man of Orford and The Dockside King. One try a day; a win pays
+  100 + 50 per tier caps and a Relic card (Legendary in tiers 3 and 4).
+- **Region milestones**: 10%, 25%, 50% and 100% of a region's places found pay 50, 100 (and a Rare card), 250
+  (Relic) and 500 caps (Legendary).
+- Fights use your chosen leader and saved deck, your perks and Stims, and count toward card mastery. They don't
+  pay the daily duel caps. Starting a boss or raid fight uses that day's try, even if you leave it.
 
 Map data: places from [GeoNames](https://www.geonames.org/) (CC BY 4.0); land and roads from
 [Natural Earth](https://www.naturalearthdata.com/) (public domain). `tools/build_map.py` rebuilds `map.json`.
@@ -116,3 +166,4 @@ Home Assistant backups include it.
 | `activity_entity` | (empty) | Strava sensor with a `polyline` attribute; empty turns the map's finds off |
 | `tracker_entity` | (empty) | Your phone's `device_tracker`, for claiming a place where you stand |
 | `map_sports` | `Run,TrailRun,Walk,Hike` | Strava sport types whose routes count |
+| `race_day` | (empty) | A race date and name, such as `2027-01-21 HYROX Manchester Pro`: that week's raid is the race-day raid |

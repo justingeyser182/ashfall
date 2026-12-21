@@ -140,6 +140,36 @@ window.ASHFALL_DATA = (() => {
       'sentry', 'bulwark', 'colossus', 'requisition', 'arcbolt', 'prod'],
   };
 
+  // Map foes: encounters, region bosses and raid bosses. Each borrows one leader's power and goal (`power`);
+  // the server sends its boss rules (extra HP, Armour, Survivors already on the board) with each fight.
+  const foe = (id, name, f, power, deck, art, txt) => {
+    const L = leaders.find(l => l.id === power);
+    return { id, name, f, power, goal: L.goal, goalKey: L.goalKey, goalTxt: L.goalTxt, powerTxt: L.powerTxt, style: txt, art, foe: true, deck };
+  };
+  const dogs = [...x2('scavpup', 'bonepicker', 'scraphound', 'runt', 'raider', 'whipper', 'molotov', 'riptear'), 'wreckmaw', 'firebug', 'roadhog', 'warcry'];
+  const foes = [
+    foe('raiders', 'Road Raiders', 'RR', 'kett', 'kett', { body: 'human', head: 'mohawk', held: 'club', c: '#a8502a', c2: RR2 }, 'Encounter'),
+    foe('dogs', 'Scrap Dog Pack', 'RR', 'kett', dogs, { body: 'hound', c: '#6a7a3a', c2: '#c8ff6a' }, 'Encounter'),
+    foe('scavvers', 'Scavver Gang', 'RR', 'ilse', 'ilse', { body: 'human', head: 'gasmask', held: 'bag', c: '#7a6a4a', c2: RR2 }, 'Encounter'),
+    foe('drones', 'Rogue Drones', 'VR', 'sato', 'sato', { body: 'drone', c: '#5a6a70', c2: '#7ff0ff' }, 'Encounter'),
+    foe('wardens', 'Rogue Wardens', 'VR', 'hale', 'hale', { body: 'human', head: 'officer', held: 'baton', c: '#3a4a5a', c2: '#f2d24a', build: 'stocky' }, 'Encounter'),
+    foe('ironbishop', 'The Iron Bishop', 'VR', 'hale', 'hale', { body: 'golem', c: '#7a6a5a', c2: '#f2c33a' }, 'Boss of Norwich Ruins'),
+    foe('marshhound', 'Hound of the Marsh', 'RR', 'kett', dogs, { body: 'hound', spikes: true, c: '#3a4a2a', c2: '#9aff5a' }, 'Boss of Chet and Waveney'),
+    foe('lanternman', 'The Lantern Man', 'RR', 'ilse', 'ilse', { body: 'human', head: 'hood', held: 'torch', c: '#2a3a3a', c2: '#ffb02a', build: 'thin' }, 'Boss of The Broads'),
+    foe('hollowreeve', 'The Hollow Reeve', 'RR', 'ilse', 'ilse', { body: 'human', head: 'skull', held: 'staff', c: '#4a3a2a', c2: '#c8743a', build: 'tall' }, 'Boss of Mid Norfolk'),
+    foe('blackshuck', 'Black Shuck', 'RR', 'kett', 'kett', { body: 'hound', spikes: true, c: '#1e1c22', c2: '#ff3a1a', size: 1.15 }, 'Boss of the North Coast'),
+    foe('warrenbeast', 'The Warren Beast', 'RR', 'kett', 'kett', { body: 'rat', c: '#6a5a4a', c2: '#9aff5a', size: 1.2 }, 'Boss of Breckland'),
+    foe('greenchildren', 'The Green Children of Woolpit', 'VR', 'ilse', 'sato', { body: 'human', head: 'hood', c: '#3a8a3a', c2: '#9aff5a', build: 'thin' }, 'Boss of High Suffolk'),
+    foe('fentiger', 'The Fen Tiger', 'RR', 'kett', 'kett', { body: 'beast', c: '#c8742a', c2: '#ffe14a' }, 'Boss of the Fens'),
+    foe('wildman', 'The Wild Man of Orford', 'RR', 'hale', 'kett', { body: 'brute', c: '#5a4a3a', c2: '#8fd0c8' }, 'Boss of the Suffolk Coast'),
+    foe('docksideking', 'The Dockside King', 'VR', 'sato', 'sato', { body: 'human', head: 'officer', held: 'wrench', c: '#2a3a5a', c2: '#f2c33a', build: 'stocky' }, 'Boss of Ipswich and Stour'),
+    foe('scrapking', 'The Scrap King', 'VR', 'sato', 'sato', { body: 'colossus', c: '#8a7a5a', c2: '#f2a020' }, 'Raid boss'),
+    foe('motherrust', 'Mother Rust', 'RR', 'ilse', 'ilse', { body: 'crawler', c: '#8a4a2a', c2: '#ffb02a' }, 'Raid boss'),
+    foe('warmonger', 'The Warmonger', 'RR', 'kett', 'kett', { body: 'tank', c: '#5a2a1a', c2: '#ff6a2a' }, 'Raid boss'),
+    foe('gauntlet', 'The Gauntlet', 'VR', 'hale', 'hale', { body: 'walker', c: '#2a2a2a', c2: '#ffe14a' }, 'Race-day raid boss'),
+  ];
+  foes.forEach(F => { if (typeof F.deck === 'string') F.deck = decks[F.deck]; });
+
   // Rarity, for packs and the pity timer (plan: Packs). Unlisted cards go by cost: 1 Scrap, 2-3 Salvage.
   const RARITY = {
     titan: 'legendary', colossus: 'legendary',
@@ -153,5 +183,6 @@ window.ASHFALL_DATA = (() => {
   cards.forEach(c => { byId[c.id] = c; });
   const leaderById = {};
   leaders.forEach(l => { leaderById[l.id] = l; });
-  return { cards, byId, leaders, leaderById, decks, colors: { RR, RR2, VR, VR2, MUT } };
+  foes.forEach(l => { leaderById[l.id] = l; });
+  return { cards, byId, leaders, leaderById, decks, foes, colors: { RR, RR2, VR, VR2, MUT } };
 })();

@@ -10,6 +10,7 @@ Python standard library only.
 import datetime
 import json
 import os
+import random
 import secrets
 import sqlite3
 import sys
@@ -42,7 +43,8 @@ SCRAP_PARTS = {'scrap': 1, 'salvage': 2, 'rare': 5, 'relic': 10, 'legendary': 25
 CRATE_PARTS_BONUS = 1.5  # faction crates return 50% more Scrap Parts for duplicates
 DEFAULT_OPTIONS = {'ledger_entity': 'todo.ashfall_ledger', 'duel_win_caps': 20, 'scrap_crate_price': 150,
                    'rare_cache_price': 900, 'hoard_price': 5000,
-                   'activity_entity': '', 'tracker_entity': '', 'map_sports': 'Run,TrailRun,Walk,Hike'}
+                   'activity_entity': '', 'tracker_entity': '', 'map_sports': 'Run,TrailRun,Walk,Hike',
+                   'race_day': ''}
 PLACES_HELPER = 'input_number.ashfall_places_discovered'
 ROUTE_SYNC_S = 60      # read the activity sensor at most this often
 BACKFILL_DAYS = 30     # on the first map visit, read this much of the sensor's history
@@ -219,6 +221,19 @@ CREATE TABLE IF NOT EXISTS discoveries (place_id INTEGER PRIMARY KEY, ts TEXT NO
   activity_id TEXT, caps INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS near_misses (place_id INTEGER NOT NULL, activity_id TEXT NOT NULL, metres INTEGER NOT NULL,
   PRIMARY KEY (place_id, activity_id));
+CREATE TABLE IF NOT EXISTS ground (cell TEXT PRIMARY KEY, activity_id TEXT);
+CREATE TABLE IF NOT EXISTS run_stats (activity_id TEXT PRIMARY KEY, km REAL, backroad_km REAL, new_km REAL,
+  caps INTEGER NOT NULL, note TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS landmark_visits (place_id INTEGER NOT NULL, week TEXT NOT NULL, PRIMARY KEY (place_id, week));
+CREATE TABLE IF NOT EXISTS encounters (id INTEGER PRIMARY KEY, activity_id TEXT NOT NULL, day TEXT NOT NULL,
+  lat REAL, lon REAL, region INTEGER, tier INTEGER, foe TEXT, caps INTEGER, card TEXT, status TEXT NOT NULL,
+  expires TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS weekly (week TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fights (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
+  ref TEXT NOT NULL, foe TEXT, mods TEXT, status TEXT NOT NULL, dealt INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS bosses (region INTEGER PRIMARY KEY, won_ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS milestones (region INTEGER NOT NULL, pct INTEGER NOT NULL, ts TEXT NOT NULL,
+  PRIMARY KEY (region, pct));
 """
 
 
@@ -388,10 +403,20 @@ class Ashfall:
         self.map = map_data
         self._route_sync = 0.0
 
-    def price(self, pack):
+    def base_price(self, pack):
         if pack == 'scrap_crate':
             return int(self.opts.get('scrap_crate_price', DEFAULT_PRICES['scrap_crate']))
         return int(self.opts.get(pack + '_price', DEFAULT_PRICES[pack]))
+
+    def discount(self):
+        """Trading posts: every town you have found takes 2% off packs, up to 20%."""
+        if not self.map:
+            return 0
+        towns = sum(1 for pid in self._found() if (self.map['by_id'].get(pid) or {}).get('kind') == 'town')
+        return min(wasteland.TOWN_DISCOUNT_MAX, towns * wasteland.TOWN_DISCOUNT_PCT)
+
+    def price(self, pack):
+        return int(round(self.base_price(pack) * (100 - self.discount()) / 100.0))
 
     def ledger(self):
         return parse_ledger(self.ha.ledger_items(self.opts['ledger_entity']))
@@ -589,6 +614,7 @@ class Ashfall:
                 'pity': {'rare_in': max(1, RARE_PITY + 1 - self.save.meta('rare_drought', 0)),
                          'legendary_in': max(1, LEGENDARY_PITY + 1 - self.save.meta('legendary_drought', 0))},
                 'prices': {p: self.price(p) for p in PACKS},
+                'discount': self.discount(),
                 'free_packs': {p: self.save.meta('free_' + p, 0) for p in PACKS},
                 'duel_caps': {'amount': self.opts['duel_win_caps'], 'claimed_today': won_today},
                 'skills': {'tree': SKILLS, 'costs': TIER_COST, 'unlocked': unlocked, 'points': self.points(entries),
@@ -646,8 +672,10 @@ class Ashfall:
                     self.save.set_meta('routes_backfilled_2', now_iso())
             except (AttributeError, urllib.error.URLError, OSError, ValueError, KeyError):
                 pass
+        self._rescore_missing()
         known = {r[0] for r in self.save.db.execute('SELECT id FROM activities')}
         sports = self.sports()
+        rows.sort(key=lambda st: str((st or {}).get('last_changed') or ''))  # oldest first: new ground goes in order
         for st in rows:
             a = (st or {}).get('attributes') or {}
             aid, poly = str(a.get('activity_id') or ''), a.get('polyline') or ''
@@ -675,6 +703,7 @@ class Ashfall:
                     self.save.db.execute('INSERT OR IGNORE INTO near_misses VALUES (?, ?, ?)', (pid, aid, int(d)))
             if new:
                 self._pay_finds(new, 'route', aid, 'map:' + aid, day, name or 'a run')
+            self._score_run(aid, day, name or 'a run', pts, near)
 
     def _pay_finds(self, pids, how, aid, src, day, what):
         """Record finds and add one ledger item for them. Call inside a save transaction: a failed ledger
@@ -736,6 +765,8 @@ class Ashfall:
                 raise ValueError('No route passed near enough, and no phone tracker is set in the App options')
             with self.save.db:
                 caps = self._pay_finds([pid], how, aid, f'claim:{pid}', today(), p['name'])
+                self._check_milestones(today())
+                self._check_bounty(wasteland.week_key(datetime.date.today()))
         return {'caps': caps, 'map': self.map_state(sync=False), 'state': self.state()}
 
     def map_state(self, sync=True):
@@ -749,9 +780,34 @@ class Ashfall:
             found = {r[0]: {'ts': r[1], 'how': r[2], 'caps': r[3]}
                      for r in db.execute('SELECT place_id, ts, how, caps FROM discoveries')}
             regions = []
+            renown = self.renown()
+            beaten = {r[0] for r in db.execute('SELECT region FROM bosses')}
+            tried = {int(r[0]) for r in db.execute("SELECT ref FROM fights WHERE kind = 'boss' AND day = ?", (today(),))}
+            stones = {}
+            for r, pct in db.execute('SELECT region, pct FROM milestones'):
+                stones.setdefault(r, []).append(pct)
             for i, r in enumerate(self.map['regions']):
                 ids = [p['id'] for p in self.map['place_list'] if p['region'] == i]
-                regions.append({'found': sum(1 for x in ids if x in found), 'total': len(ids)})
+                need = wasteland.renown_need(int(r.get('tier', 1)))
+                regions.append({'found': sum(1 for x in ids if x in found), 'total': len(ids),
+                                'renown': renown[i], 'need': need, 'milestones': sorted(stones.get(i, [])),
+                                'boss': {'foe': wasteland.BOSSES[i][0], 'won': i in beaten, 'tried_today': i in tried,
+                                         'unlocked': renown[i] >= need,
+                                         'reward': wasteland.boss_reward(int(r.get('tier', 1)))}})
+            wk = wasteland.week_key(datetime.date.today())
+            W = self._week(wk)
+            b = W['bounty']
+            day = today()
+            encounters = [{'id': i, 'lat': la, 'lon': lo, 'region': rg, 'tier': t, 'foe': f, 'caps': c, 'card': cd,
+                           'expires': ex}
+                          for i, la, lo, rg, t, f, c, cd, ex in db.execute(
+                              "SELECT id, lat, lon, region, tier, foe, caps, card, expires FROM encounters "
+                              "WHERE status = 'open' ORDER BY id")
+                          if ex > day]
+            runs = [{'id': a, 'name': n, 'day': d, 'km': k, 'backroad_km': bk, 'new_km': nk, 'caps': c, 'note': note}
+                    for a, n, d, k, bk, nk, c, note in db.execute(
+                        'SELECT a.id, a.name, a.day, s.km, s.backroad_km, s.new_km, s.caps, s.note FROM run_stats s '
+                        'JOIN activities a ON a.id = s.activity_id ORDER BY a.ts DESC LIMIT 6')]
             recent = [{'id': pid, 'name': self.map['by_id'][pid]['name'], 'ts': ts, 'how': how, 'caps': caps}
                       for pid, ts, how, caps in db.execute(
                           'SELECT place_id, ts, how, caps FROM discoveries ORDER BY ts DESC LIMIT 12')
@@ -768,8 +824,385 @@ class Ashfall:
                 'near': sorted({r[0] for r in db.execute('SELECT place_id FROM near_misses')} - set(found)),
                 'regions': regions,
                 'recent': recent,
+                'week': {'key': wk, 'days_left': 7 - (datetime.date.today() - self._monday(wk)).days,
+                         'caches': [{'n': c['n'], 'hint': c['hint'], 'r': c['r'], 'region': c['region'],
+                                     'found': bool(c.get('found')),
+                                     **({'near': c['near'], 'lat': c['lat'], 'lon': c['lon']} if c.get('found') else {})}
+                                    for c in W['caches']],
+                         'cache_find_m': wasteland.CACHE_FIND_M,
+                         'bounty': {'txt': b['txt'], 'target': b['target'], 'caps': b['caps'], 'kind': b['kind'],
+                                    'progress': self._bounty_progress(wk, b), 'done': bool(W.get('bounty_paid'))}},
+                'raid': self.raid(wk),
+                'encounters': encounters,
+                'runs': runs,
+                'ground_cells': db.execute('SELECT COUNT(*) FROM ground').fetchone()[0],
+                'discount': self.discount(),
                 'total': len(self.map['place_list']),
             }
+
+
+    # -- runs off the main roads: new ground, back roads, salvage, caches, encounters ----------------------
+    def _ledger_once(self, src, day, kind, caps, items, summary, note=''):
+        """Add one ledger item unless one with this src is already there."""
+        if any(e['src'] == src for e in self.ledger()):
+            return False
+        desc = json.dumps({'v': 1, 'date': day, 'kind': kind, 'caps': caps, 'src': src, 'items': items, 'note': note})
+        self.ha.add_ledger_item(self.opts['ledger_entity'], summary, day, desc)
+        return True
+
+    def _rescore_missing(self):
+        """Score runs synced before back roads and new ground existed (oldest first, so new ground is fair)."""
+        rows = self.save.db.execute('SELECT id, day, name, polyline FROM activities WHERE id NOT IN '
+                                    '(SELECT activity_id FROM run_stats) ORDER BY ts').fetchall()
+        for aid, day, name, poly in rows:
+            pts = wasteland.decode_polyline(poly)
+            near = wasteland.places_near_route(self.map, pts, extra_m=wasteland.NEAR_MISS_M)
+            with self.save.db:
+                self._score_run(aid, day, name or 'a run', pts, near)
+
+    def _score_run(self, aid, day, name, pts, near):
+        db = self.save.db
+        if db.execute('SELECT 1 FROM run_stats WHERE activity_id = ?', (aid,)).fetchone():
+            return
+        seen = {r[0] for r in db.execute('SELECT cell FROM ground')}
+        st = wasteland.route_stats(self.map, pts, seen)
+        for c in st['cells']:
+            db.execute('INSERT OR IGNORE INTO ground VALUES (?, ?)', (c, aid))
+        back, new = wasteland.ground_caps(st)
+        caps, items, parts = back + new, [], []
+        if back:
+            parts.append(f"{st['backroad_km']:.1f} km back roads")
+        if new:
+            parts.append(f"{st['new_km']:.1f} km new ground")
+        d = datetime.date.fromisoformat(day)
+        wk, cur = wasteland.week_key(d), wasteland.week_key(datetime.date.today())
+        # salvage: a landmark found in an earlier week, passed again
+        disc = {r[0]: (r[1], r[2]) for r in db.execute('SELECT place_id, activity_id, ts FROM discoveries')}
+        salv = 0
+        for pid, dist in sorted(near.items(), key=lambda kv: kv[1]):
+            p = self.map['by_id'][pid]
+            if (salv < wasteland.LANDMARK_SALVAGE_MAX and p['kind'] in wasteland.LANDMARK_KINDS and pid in disc
+                    and disc[pid][0] != aid and dist <= wasteland.RADIUS_M[p['kind']]
+                    and wasteland.week_key(datetime.date.fromisoformat(disc[pid][1][:10])) < wk
+                    and not db.execute('SELECT 1 FROM landmark_visits WHERE place_id = ? AND week = ?', (pid, wk)).fetchone()):
+                db.execute('INSERT INTO landmark_visits VALUES (?, ?)', (pid, wk))
+                salv += 1
+        if salv:
+            caps += salv * wasteland.LANDMARK_SALVAGE_CAPS
+            parts.append(f'salvage at {salv} landmark' + ('s' if salv > 1 else ''))
+        if wk == cur:
+            W = self._week(wk)
+            changed = False
+            for c in W['caches']:
+                if not c.get('found') and wasteland.route_distance(self.map, pts, c) <= wasteland.CACHE_FIND_M:
+                    c['found'], c['activity'] = now_iso(), aid
+                    caps += wasteland.CACHE_CAPS
+                    items.append({'type': 'card', 'id': '', 'rarity': wasteland.roll_rarity(wasteland.CACHE_CARD, self.rng),
+                                  'name': f"cache near {c['near']}"})
+                    parts.append(f"a cache near {c['near']}")
+                    changed = True
+            sh = W['raid'].get('stronghold')
+            if sh and not W.get('stronghold_ts') and sh in self.map['by_id']:
+                if wasteland.route_distance(self.map, pts, self.map['by_id'][sh]) <= wasteland.STRONGHOLD_NEAR_M:
+                    W['stronghold_ts'] = now_iso()
+                    caps += wasteland.STRONGHOLD_CAPS
+                    parts.append(f"stormed {self.map['by_id'][sh]['name']}")
+                    changed = True
+            if changed:
+                self._week_save(wk, W)
+        # encounters wait on recent routes, at the most remote point (and halfway, on a long back-roads run)
+        expires = d + datetime.timedelta(days=wasteland.ENCOUNTER_DAYS)
+        if expires > datetime.date.today() and st['far']:
+            spots = [st['far']]
+            if st['backroad_km'] >= 3:
+                mid = pts[len(pts) // 2]
+                if wasteland.dist_m(mid, st['far']) > 800:
+                    spots.append(mid)
+            share = st['backroad_km'] / st['km'] if st['km'] else 0
+            for pt in spots:
+                r = wasteland.region_of(self.map, pt)
+                tier = int(self.map['regions'][r].get('tier', 1))
+                foe = self.rng.choice(wasteland.ENCOUNTER_FOES[min(4, max(1, tier))])
+                card = (wasteland.roll_rarity((('relic', 10), ('rare', 40), ('salvage', 50)), self.rng)
+                        if share >= wasteland.ENCOUNTER_OFFROAD_CARD else None)
+                db.execute('INSERT INTO encounters (activity_id, day, lat, lon, region, tier, foe, caps, card, status, expires) '
+                           'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                           (aid, day, pt[0], pt[1], r, tier, foe, wasteland.encounter_caps(tier), card, 'open',
+                            expires.isoformat()))
+            open_ids = [r[0] for r in db.execute("SELECT id FROM encounters WHERE status = 'open' ORDER BY id DESC")]
+            for old in open_ids[wasteland.ENCOUNTERS_MAX:]:
+                db.execute("UPDATE encounters SET status = 'expired' WHERE id = ?", (old,))
+        db.execute('INSERT INTO run_stats VALUES (?, ?, ?, ?, ?, ?)',
+                   (aid, st['km'], st['backroad_km'], st['new_km'], caps, '; '.join(parts)))
+        if caps:
+            self._ledger_once('run:' + aid, day, 'discovery', caps, items,
+                              f"+{caps} caps · {name}: " + ', '.join(parts), 'Off the main roads')
+        self._check_milestones(day)
+        self._check_bounty(wk)
+
+    # -- the week: caches, bounty, raid ------------------------------------------------------------------------
+    def _salt(self):
+        salt = self.save.meta('week_salt')
+        if not salt:
+            salt = secrets.token_hex(8)
+            was = self.save.db.in_transaction
+            self.save.set_meta('week_salt', salt)
+            if not was:
+                self.save.db.commit()
+        return salt
+
+    def _race(self, wk):
+        """The race-day raid's (date, name) when the race_day option falls in this week."""
+        raw = str(self.opts.get('race_day') or '').strip()
+        if not raw:
+            return None
+        try:
+            d = datetime.date.fromisoformat(raw[:10])
+        except ValueError:
+            return None
+        return (d.isoformat(), raw[10:].strip() or 'Race day') if wasteland.week_key(d) == wk else None
+
+    def _home(self):
+        starts = []
+        for (poly,) in self.save.db.execute('SELECT polyline FROM activities'):
+            pts = wasteland.decode_polyline(poly)
+            if pts:
+                starts.append(pts[0])
+        return wasteland.home_of(starts)
+
+    def _week(self, wk):
+        row = self.save.db.execute('SELECT data FROM weekly WHERE week = ?', (wk,)).fetchone()
+        if row:
+            return json.loads(row[0])
+        rng = random.Random(f'{self._salt()}:{wk}')
+        home = self._home()
+        caches = wasteland.weekly_caches(self.map, home, rng) if home else []
+        found = self._found()
+        choices = [b for b in wasteland.BOUNTIES if home or b['kind'] != 'pass']
+        b = dict(rng.choice(choices))
+        if b['kind'] == 'pass':
+            cand = [p for p in wasteland.ring_places(self.map, home, (3, 10), kinds=('village',)) if p['id'] not in found]
+            if cand:
+                p = rng.choice(cand)
+                b['place'] = p['id']
+                b['txt'] = b['txt'].format(place=p['name'])
+            else:
+                b = dict(wasteland.BOUNTIES[2])
+        b['txt'] = b['txt'].format(t=b['target'])
+        race = self._race(wk)
+        y, w = int(wk[:4]), int(wk[-2:])
+        boss = wasteland.RACE_BOSS if race else wasteland.RAID_BOSSES[w % len(wasteland.RAID_BOSSES)]
+        forts = wasteland.ring_places(self.map, home, wasteland.STRONGHOLD_KM, kinds=('fort',)) if home else []
+        W = {'caches': caches, 'bounty': b,
+             'raid': {'boss': boss, 'max': wasteland.RACE_HP if race else wasteland.RAID_HP,
+                      'stronghold': rng.choice(forts)['id'] if forts else None, 'race': race},
+             'stronghold_ts': None, 'won_ts': None, 'bounty_paid': False}
+        self._week_save(wk, W)
+        return W
+
+    def _week_save(self, wk, W):
+        """Save the week. Commits on its own unless the caller holds a transaction (then the caller does)."""
+        was = self.save.db.in_transaction
+        self.save.db.execute('INSERT OR REPLACE INTO weekly VALUES (?, ?)', (wk, json.dumps(W)))
+        if not was:
+            self.save.db.commit()
+
+    @staticmethod
+    def _monday(wk):
+        return datetime.date.fromisocalendar(int(wk[:4]), int(wk[-2:]), 1)
+
+    def _in_week(self, day, wk):
+        try:
+            return wasteland.week_key(datetime.date.fromisoformat(str(day)[:10])) == wk
+        except ValueError:
+            return False
+
+    def _check_bounty(self, wk):
+        if wk != wasteland.week_key(datetime.date.today()):
+            return
+        W = self._week(wk)
+        b = W['bounty']
+        prog = self._bounty_progress(wk, b)
+        if prog >= b['target'] and not W.get('bounty_paid'):
+            if self._ledger_once('bounty:' + wk, today(), 'bounty', b['caps'], [],
+                                 f"+{b['caps']} caps · Bounty: {b['txt']}"):
+                W['bounty_paid'] = now_iso()
+                self._week_save(wk, W)
+
+    def _bounty_progress(self, wk, b):
+        db = self.save.db
+        runs = db.execute('SELECT a.day, s.backroad_km, s.new_km FROM run_stats s JOIN activities a ON a.id = s.activity_id').fetchall()
+        runs = [r for r in runs if self._in_week(r[0], wk)]
+        if b['kind'] == 'backroad':
+            return round(sum(r[1] for r in runs), 1)
+        if b['kind'] == 'newground':
+            return round(sum(r[2] for r in runs), 1)
+        if b['kind'] == 'pass':
+            row = db.execute('SELECT ts FROM discoveries WHERE place_id = ?', (b.get('place'),)).fetchone()
+            return 1 if row and self._in_week(row[0], wk) else 0
+        return sum(1 for (ts,) in db.execute('SELECT ts FROM discoveries') if self._in_week(ts, wk))
+
+    def _check_milestones(self, day):
+        found = self._found()
+        for r, reg in enumerate(self.map['regions']):
+            ids = [p['id'] for p in self.map['place_list'] if p['region'] == r]
+            if not ids:
+                continue
+            pct = 100.0 * sum(1 for x in ids if x in found) / len(ids)
+            for need, caps, rarity in wasteland.MILESTONES:
+                if pct >= need and not self.save.db.execute('SELECT 1 FROM milestones WHERE region = ? AND pct = ?',
+                                                             (r, need)).fetchone():
+                    self.save.db.execute('INSERT INTO milestones VALUES (?, ?, ?)', (r, need, now_iso()))
+                    items = [{'type': 'card', 'id': '', 'rarity': rarity}] if rarity else []
+                    self._ledger_once(f'region:{r}:{need}', day, 'region', caps, items,
+                                      f"+{caps} caps · {reg['name']} {need}% explored")
+
+    def renown(self):
+        """Per region: places found, 2 for each encounter won, 3 for each cache found."""
+        out = [0] * len(self.map['regions'])
+        for pid in self._found():
+            p = self.map['by_id'].get(pid)
+            if p:
+                out[p['region']] += 1
+        for (r,) in self.save.db.execute("SELECT region FROM encounters WHERE status = 'won'"):
+            out[r] += 2
+        for (data,) in self.save.db.execute('SELECT data FROM weekly'):
+            for c in json.loads(data).get('caches', []):
+                if c.get('found'):
+                    out[c['region']] += 3
+        return out
+
+    def raid(self, wk=None, entries=None):
+        """The week's raid: HP left after training hits and duels, its phase, and whether you may fight today."""
+        wk = wk or wasteland.week_key(datetime.date.today())
+        W = self._week(wk)
+        R = W['raid']
+        entries = self.ledger() if entries is None else entries
+        log, per_day, train, race_hit = [], {}, 0, False
+        for e in sorted(entries, key=lambda e: e.get('date') or ''):
+            if not self._in_week(e.get('date'), wk):
+                continue
+            h = wasteland.training_hit(e)
+            day = str(e.get('date'))[:10]
+            if h and per_day.get(day, 0) < wasteland.RAID_HITS_PER_DAY:
+                per_day[day] = per_day.get(day, 0) + 1
+                train += h
+                log.append({'day': day, 'dmg': h, 'what': e['summary'][:70]})
+                if R.get('race') and e.get('kind') == 'event':
+                    race_hit = True
+        if W.get('stronghold_ts'):
+            train += wasteland.RAID_HIT
+            log.append({'day': W['stronghold_ts'][:10], 'dmg': wasteland.RAID_HIT, 'what': 'Stormed the stronghold'})
+        duel = 0
+        for d, dealt in self.save.db.execute("SELECT day, dealt FROM fights WHERE kind = 'raid' AND ref = ? "
+                                             "AND status = 'done'", (wk,)):
+            duel += dealt
+            if dealt:
+                log.append({'day': d, 'dmg': dealt, 'what': 'Raid duel'})
+        mx = R['max']
+        eff_train = max(0, min(train, mx - duel - wasteland.RAID_FLOOR))
+        hp = 0 if (W.get('won_ts') or race_hit) else max(1, mx - duel - eff_train)
+        tried = bool(self.save.db.execute("SELECT 1 FROM fights WHERE kind = 'raid' AND day = ?", (today(),)).fetchone())
+        sh = self.map['by_id'].get(R.get('stronghold')) if R.get('stronghold') else None
+        out = {'week': wk, 'boss': R['boss'], 'max': mx, 'hp': hp, 'phase': wasteland.raid_phase(max(hp, 1), mx),
+               'race': R.get('race'), 'won': hp == 0, 'tried_today': tried, 'can_fight': hp > 0 and not tried,
+               'training': train, 'log': log[-10:],
+               'stronghold': ({'id': sh['id'], 'name': sh['name'], 'lat': sh['lat'], 'lon': sh['lon'],
+                               'done': bool(W.get('stronghold_ts'))} if sh else None),
+               'days_left': 7 - (datetime.date.today() - self._monday(wk)).days}
+        if hp == 0 and not W.get('won_ts') and wk == wasteland.week_key(datetime.date.today()):
+            self._pay_raid(wk, W, 'race' if race_hit else 'duel')
+        return out
+
+    def _pay_raid(self, wk, W, how):
+        days_in = (datetime.date.today() - self._monday(wk)).days
+        caps = wasteland.raid_chest(days_in)
+        items = [{'type': 'card', 'id': '', 'rarity': 'legendary', 'name': f"{W['raid']['boss']} raid chest"}]
+        what = W['raid']['race'][1] if how == 'race' and W['raid'].get('race') else 'the raid boss'
+        with self.save.db:
+            if self._ledger_once('raid:' + wk, today(), 'raid', caps, items, f'+{caps} caps · Raid chest: beat {what}'):
+                W['won_ts'] = now_iso()
+                self._week_save(wk, W)
+
+    # -- fights from the map: encounters, region bosses, the raid -------------------------------------------------
+    def start_fight(self, kind, ref):
+        if not self.map:
+            raise ValueError('No map data')
+        with self.lock:
+            db, day = self.save.db, today()
+            if kind == 'encounter':
+                row = db.execute("SELECT foe, tier, expires, status FROM encounters WHERE id = ?", (int(ref),)).fetchone()
+                if not row or row[3] != 'open' or row[2] <= day:
+                    raise ValueError('That encounter has moved on')
+                foe, mods = row[0], wasteland.encounter_mods(row[1])
+            elif kind == 'boss':
+                r = int(ref)
+                if r not in wasteland.BOSSES:
+                    raise ValueError('unknown region')
+                reg = self.map['regions'][r]
+                if db.execute('SELECT 1 FROM bosses WHERE region = ?', (r,)).fetchone():
+                    raise ValueError(f"{reg['boss']} is already beaten")
+                if self.renown()[r] < wasteland.renown_need(reg['tier']):
+                    raise ValueError(f"Earn {wasteland.renown_need(reg['tier'])} renown in {reg['name']} first")
+                if db.execute("SELECT 1 FROM fights WHERE kind = 'boss' AND ref = ? AND day = ?", (str(r), day)).fetchone():
+                    raise ValueError(f"{reg['boss']} has gone to ground: one try a day")
+                foe, mods = wasteland.BOSSES[r]
+            elif kind == 'raid':
+                ref = wasteland.week_key(datetime.date.today())
+                st = self.raid(ref)
+                if st['won']:
+                    raise ValueError('The raid boss is already beaten this week')
+                if st['tried_today']:
+                    raise ValueError('One raid duel a day')
+                foe, mods = st['boss'], wasteland.raid_mods(st['boss'], st['phase'], st['hp'])
+            else:
+                raise ValueError('unknown fight')
+            with db:
+                cur = db.execute('INSERT INTO fights (ts, day, kind, ref, foe, mods, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                                 (now_iso(), day, kind, str(ref), foe, json.dumps(mods), 'started'))
+            return {'fight': cur.lastrowid, 'kind': kind, 'foe': foe, 'mods': mods}
+
+    def finish_fight(self, fid, won, dealt=0, leader='', turns=0, cards=None):
+        with self.lock:
+            db = self.save.db
+            row = db.execute('SELECT kind, ref, foe, mods, status FROM fights WHERE id = ?', (int(fid),)).fetchone()
+            if not row or row[4] != 'started':
+                raise ValueError('That fight is already over')
+            kind, ref, foe, mods = row[0], row[1], row[2], json.loads(row[3] or '{}')
+            day, caps, msg = today(), 0, ''
+            if kind == 'raid':
+                before = self.raid(ref)['hp']
+                cap = mods.get('hpNow') or before
+                dealt = cap if won else max(0, min(int(dealt or 0), cap - 1))
+            else:
+                dealt = 0
+            with db:
+                db.execute("UPDATE fights SET status = 'done', dealt = ? WHERE id = ?", (dealt, int(fid)))
+                if won and kind == 'encounter':
+                    e = db.execute('SELECT caps, card, region FROM encounters WHERE id = ?', (int(ref),)).fetchone()
+                    db.execute("UPDATE encounters SET status = 'won' WHERE id = ?", (int(ref),))
+                    caps = e[0]
+                    items = [{'type': 'card', 'id': '', 'rarity': e[1]}] if e[1] else []
+                    self._ledger_once(f'fight:enc:{ref}', day, 'fight', caps, items,
+                                      f"+{caps} caps · Beat an encounter in {self.map['regions'][e[2]]['name']}")
+                    msg = f'+{caps} CAPS' + (f' and a {e[1]} card' if e[1] else '')
+                elif won and kind == 'boss':
+                    r = int(ref)
+                    reg = self.map['regions'][r]
+                    caps, rarity = wasteland.boss_reward(int(reg['tier']))
+                    db.execute('INSERT OR IGNORE INTO bosses VALUES (?, ?)', (r, now_iso()))
+                    self._ledger_once(f'boss:{r}', day, 'boss', caps,
+                                      [{'type': 'card', 'id': '', 'rarity': rarity, 'name': reg['boss']}],
+                                      f"+{caps} caps · Beat {reg['boss']}, boss of {reg['name']}")
+                    msg = f'+{caps} CAPS and a {rarity} card: {reg["name"]} is yours'
+                elif kind == 'raid':
+                    msg = f'{dealt} damage to the raid boss'
+                self._record_duel(won, leader, foe, turns, cards, caps)
+            if kind == 'raid' and dealt >= before:
+                W = self._week(ref)
+                self._pay_raid(ref, W, 'duel')
+                msg = 'RAID BOSS DOWN: the chest is in the ledger'
+            return {'caps': caps, 'msg': msg, 'map': self.map_state(sync=False), 'state': self.state()}
 
     # -- packs --------------------------------------------------------------------------------------------
     def open_pack(self, pack, faction=None):
@@ -833,16 +1266,22 @@ class Ashfall:
                                             f'+{amount} caps · First duel win of the day', day, desc)
                     paid = amount
             with self.save.db:
-                self.save.db.execute('INSERT INTO duels (ts, day, won, leader, rival, turns, caps) '
-                                     'VALUES (?, ?, ?, ?, ?, ?, ?)',
-                                     (now_iso(), day, 1 if won else 0, leader, rival, turns, paid))
-                for cid, n in (cards or {}).items():
-                    if cid in self.by_id:
-                        n = max(0, min(20, int(n)))
-                        self.save.db.execute('INSERT INTO mastery VALUES (?, ?) ON CONFLICT(card_id) '
-                                             'DO UPDATE SET xp = xp + excluded.xp', (cid, n))
-                self.save.db.execute('UPDATE active_stims SET matches = matches - 1 WHERE matches > 0')
+                self._record_duel(won, leader, rival, turns, cards, paid)
         return {'caps': paid, 'state': self.state()}
+
+    def _record_duel(self, won, leader, rival, turns, cards, paid):
+        """The duel row, mastery XP for the cards played, and one match off each active Stim."""
+        self.save.db.execute('INSERT INTO duels (ts, day, won, leader, rival, turns, caps) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                             (now_iso(), today(), 1 if won else 0, leader, rival, turns, paid))
+        for cid, n in (cards or {}).items():
+            if cid in self.by_id:
+                try:
+                    n = max(0, min(20, int(n)))
+                except (TypeError, ValueError):
+                    continue
+                self.save.db.execute('INSERT INTO mastery VALUES (?, ?) ON CONFLICT(card_id) '
+                                     'DO UPDATE SET xp = xp + excluded.xp', (cid, n))
+        self.save.db.execute('UPDATE active_stims SET matches = matches - 1 WHERE matches > 0')
 
 
 def make_handler(app, www=WWW):
@@ -917,6 +1356,10 @@ def make_handler(app, www=WWW):
                 '/api/skill': lambda: app.unlock(str(body.get('skill'))),
                 '/api/respec': app.respec,
                 '/api/claim': lambda: app.claim(body.get('place')),
+                '/api/fight/start': lambda: app.start_fight(str(body.get('kind')), body.get('ref')),
+                '/api/fight/end': lambda: app.finish_fight(body.get('fight'), bool(body.get('won')), body.get('dealt') or 0,
+                                                           str(body.get('leader', ''))[:20], int(body.get('turns') or 0),
+                                                           body.get('cards') if isinstance(body.get('cards'), dict) else None),
                 '/api/admin/refund_spending': app.refund_spending,  # not in the game UI
                 '/api/stim': lambda: app.use_stim(str(body.get('kind'))),
                 '/api/deck': lambda: app.save_deck(str(body.get('leader')), body.get('cards')),

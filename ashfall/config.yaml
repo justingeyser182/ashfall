@@ -1,5 +1,5 @@
 name: Ashfall
-version: "0.3.3"
+version: "0.4.0"
 slug: ashfall
 description: Ashfall card duels, paid for by training caps from the Ashfall ledger.
 url: https://github.com/justingeyser182/ashfall
@@ -21,6 +21,7 @@ options:
   activity_entity: ""
   tracker_entity: ""
   map_sports: Run,TrailRun,Walk,Hike
+  race_day: ""
 schema:
   ledger_entity: str
   duel_win_caps: int(0,100)
@@ -30,3 +31,4 @@ schema:
   activity_entity: str?
   tracker_entity: str?
   map_sports: str
+  race_day: str?

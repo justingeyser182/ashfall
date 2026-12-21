@@ -1,5 +1,6 @@
 # PROTOTYPE - NOT FOR PRODUCTION
 """Unit tests for the Ashfall App server. Run: python3 -m unittest discover tests"""
+import datetime
 import json
 import os
 import random
@@ -413,15 +414,17 @@ class MapTests(unittest.TestCase):
         st = app.map_state()
         name = {p['id']: p['name'] for p in MAP['place_list']}
         self.assertIn('Swardeston', [name[int(i)] for i in st['found']])
-        self.assertEqual(len(app.ha.added), 1)
-        desc = json.loads(app.ha.added[0][3])
+        finds = [x for x in app.ha.added if json.loads(x[3])['src'].startswith('map:')]
+        self.assertEqual(len(finds), 1)
+        desc = json.loads(finds[0][3])
         self.assertEqual(desc['src'], 'map:111')
         self.assertEqual(desc['caps'], sum(f['caps'] for f in st['found'].values()))
         self.assertEqual(st['routes'][0]['id'], '111')
         bal = app.state()['balance']
-        self.assertEqual(bal, desc['caps'])
+        self.assertEqual(bal, sum(json.loads(x[3])['caps'] for x in app.ha.added))
+        n = len(app.ha.added)
         app.sync_routes(force=True)  # the same activity again pays nothing
-        self.assertEqual(len(app.ha.added), 1)
+        self.assertEqual(len(app.ha.added), n)
         self.assertEqual(app.ha.calls[-1][2]['value'], len(st['found']))
 
     def test_backfill_reads_history_once_and_skips_rides(self):
@@ -487,6 +490,164 @@ class MapTests(unittest.TestCase):
         self.assertFalse(make_app([]).map_state()['enabled'])
 
 
+TODAY = datetime.date.today()
+WEEK = wasteland.week_key(TODAY)
+
+
+def recent_run(aid, pts):
+    return run(aid, pts, when=TODAY.isoformat() + 'T08:00:00+00:00')
+
+
+def srcs(app, prefix):
+    return [json.loads(x[3]) for x in app.ha.added if json.loads(x[3])['src'].startswith(prefix)]
+
+
+class QuestTests(unittest.TestCase):
+    """Back roads, new ground, caches, encounters, bounties, bosses, raids and milestones."""
+    def app(self, **kw):
+        a = make_app([], activity_entity='sensor.run', **kw)
+        a.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        return a
+
+    def through(self, lat, lon, span=0.03):
+        return [(lat, lon - span + i * span / 10) for i in range(21)]
+
+    def go(self, app, aid, pts):
+        app.ha.entities['sensor.run'] = recent_run(aid, pts)
+        app.sync_routes(force=True)
+        return app.map_state(sync=False)
+
+    def test_new_ground_pays_once_and_back_roads_are_capped(self):
+        app = self.app()
+        st = self.go(app, 'a', self.through(*SWARDESTON))
+        r = st['runs'][0]
+        self.assertGreater(r['new_km'], 3)
+        item = srcs(app, 'run:a')[0]
+        b, n = wasteland.ground_caps({'backroad_km': r['backroad_km'], 'new_km': r['new_km']})
+        self.assertEqual(item['caps'], b + n)
+        self.assertLessEqual(b, wasteland.BACKROAD_CAP)
+        self.assertLessEqual(n, wasteland.NEW_GROUND_CAP)
+        st = self.go(app, 'b', self.through(*SWARDESTON))  # the same route again: no new ground
+        self.assertEqual(next(r for r in st['runs'] if r['id'] == 'b')['new_km'], 0)
+
+    def test_encounter_spawns_on_a_recent_run_and_pays_one_win(self):
+        app = self.app()
+        st = self.go(app, 'a', self.through(*SWARDESTON))
+        self.assertTrue(st['encounters'])
+        enc = st['encounters'][0]
+        f = app.start_fight('encounter', enc['id'])
+        self.assertIn(f['foe'], sum(wasteland.ENCOUNTER_FOES.values(), []))
+        res = app.finish_fight(f['fight'], True, leader='kett', turns=6, cards={'runt': 2})
+        self.assertEqual(res['caps'], enc['caps'])
+        self.assertEqual(len(srcs(app, f"fight:enc:{enc['id']}")), 1)
+        self.assertEqual(res['state']['mastery']['runt']['xp'], 2)
+        with self.assertRaises(ValueError):
+            app.finish_fight(f['fight'], True)
+        with self.assertRaises(ValueError):
+            app.start_fight('encounter', enc['id'])
+        self.assertEqual(app.renown()[enc['region']], 2 + sum(1 for pid in app._found()
+                                                              if MAP['by_id'][pid]['region'] == enc['region']))
+
+    def test_old_runs_spawn_no_encounters(self):
+        app = self.app()
+        app.ha.entities['sensor.run'] = run('old', self.through(*SWARDESTON), when='2026-01-02T08:00:00+00:00')
+        self.assertEqual(app.map_state()['encounters'], [])
+
+    def test_a_cache_on_the_route_is_found(self):
+        app = self.app()
+        self.go(app, 'a', self.through(52.9, 1.1, 0.005))  # sets home
+        W = app._week(WEEK)
+        lat, lon = SWARDESTON
+        W['caches'] = [{'n': 0, 'lat': lat, 'lon': lon, 'near': 'Swardeston', 'region': 0, 'hint': [lat, lon], 'r': 400}]
+        app._week_save(WEEK, W)
+        st = self.go(app, 'b', self.through(*SWARDESTON))
+        self.assertTrue(st['week']['caches'][0]['found'])
+        item = srcs(app, 'run:b')[0]
+        self.assertTrue(any(i['type'] == 'card' for i in item['items']))
+        self.assertIn('cache near Swardeston', item['note'] + app.ha.added[-1][1] + json.dumps(item))
+
+    def test_raid_training_hits_stop_short_and_a_duel_lands_the_blow(self):
+        day = TODAY.isoformat()
+        items = [item(30, f's{i}', kind='session', date=day, uid=f'u{i}') for i in range(12)]
+        app = make_app(items, activity_entity='sensor.run')
+        app.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        r = app.raid()
+        self.assertEqual(r['training'], wasteland.RAID_HIT * wasteland.RAID_HITS_PER_DAY)  # two a day
+        self.assertEqual(r['hp'], r['max'] - r['training'])
+        W = app._week(WEEK)
+        W['raid']['max'] = 60  # a nearly beaten boss: training can't finish it
+        app._week_save(WEEK, W)
+        r = app.raid()
+        self.assertEqual(r['hp'], wasteland.RAID_FLOOR)
+        self.assertEqual(r['phase'], 3)
+        f = app.start_fight('raid', None)
+        self.assertEqual(f['mods']['hpNow'], wasteland.RAID_FLOOR)
+        self.assertTrue(f['mods'].get('ironWill'))
+        res = app.finish_fight(f['fight'], True, leader='kett')
+        self.assertIn('RAID BOSS DOWN', res['msg'])
+        self.assertTrue(res['map']['raid']['won'])
+        self.assertEqual(len(srcs(app, 'raid:' + WEEK)), 1)
+        with self.assertRaises(ValueError):
+            app.start_fight('raid', None)
+
+    def test_raid_duel_lost_still_hurts_and_only_one_a_day(self):
+        app = make_app([], activity_entity='sensor.run')
+        app.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        f = app.start_fight('raid', None)
+        app.finish_fight(f['fight'], False, dealt=12)
+        self.assertEqual(app.raid()['hp'], wasteland.RAID_HP - 12)
+        with self.assertRaises(ValueError):
+            app.start_fight('raid', None)
+
+    def test_race_day_raid_falls_to_the_race(self):
+        day = TODAY.isoformat()
+        app = make_app([item(750, 'race', kind='event', date=day)], activity_entity='sensor.run',
+                       race_day=day + ' HYROX Test Pro')
+        app.ha.entities['sensor.run'] = {'state': 'unknown', 'attributes': {}}
+        r = app.raid()
+        self.assertEqual(r['boss'], wasteland.RACE_BOSS)
+        self.assertTrue(r['won'])
+        self.assertIn('HYROX Test Pro', srcs(app, 'raid:')[0]['note'] + app.ha.added[-1][1])
+
+    def test_places_bounty_pays_when_met(self):
+        app = self.app()
+        W = app._week(WEEK)
+        W['bounty'] = dict(wasteland.BOUNTIES[2], txt='Find 1 new places', target=1)
+        app._week_save(WEEK, W)
+        st = self.go(app, 'a', self.through(*SWARDESTON))
+        self.assertTrue(st['week']['bounty']['done'])
+        self.assertEqual(len(srcs(app, 'bounty:' + WEEK)), 1)
+
+    def test_boss_locked_until_renown_then_one_try_a_day(self):
+        app = self.app()
+        with self.assertRaises(ValueError):
+            app.start_fight('boss', 0)
+        ids = [p['id'] for p in MAP['place_list'] if p['region'] == 0][:20]
+        with app.save.db:
+            for pid in ids:
+                app.save.db.execute('INSERT INTO discoveries VALUES (?, ?, ?, ?, ?)', (pid, server.now_iso(), 'test', None, 0))
+        f = app.start_fight('boss', 0)
+        self.assertEqual(f['foe'], wasteland.BOSSES[0][0])
+        app.finish_fight(f['fight'], False)
+        with self.assertRaises(ValueError):
+            app.start_fight('boss', 0)
+
+    def test_region_milestone_and_town_discount(self):
+        app = self.app()
+        price = app.price('scrap_crate')
+        r0 = [p for p in MAP['place_list'] if p['region'] == 0]
+        towns = [p['id'] for p in r0 if p['kind'] == 'town'][:2]
+        need = int(len(r0) * 0.1) + 1
+        ids = towns + [p['id'] for p in r0 if p['kind'] != 'town'][:need]
+        with app.save.db:
+            for pid in ids:
+                app.save.db.execute('INSERT INTO discoveries VALUES (?, ?, ?, ?, ?)', (pid, server.now_iso(), 'test', None, 0))
+            app._check_milestones(TODAY.isoformat())
+        self.assertEqual(len(srcs(app, 'region:0:10')), 1)
+        self.assertEqual(app.discount(), 2 * len(towns))
+        self.assertLess(app.price('scrap_crate'), price)
+
+
 class CardsJsonTests(unittest.TestCase):
     def test_cards_json_matches_cards_js(self):
         import subprocess
@@ -500,6 +661,23 @@ class CardsJsonTests(unittest.TestCase):
         self.assertEqual(out['ids'], [c['id'] + ':' + c['rarity'] for c in CARDS['cards']],
                          'cards.json is stale: run node tools/export_cards.js')
         self.assertEqual(out['decks'], CARDS['decks'])
+
+    def test_every_foe_the_server_sends_exists(self):
+        import subprocess
+        root = os.path.join(os.path.dirname(__file__), '..')
+        js = ("global.window={};require('./ashfall/www/cards.js');const D=window.ASHFALL_DATA;"
+              "console.log(JSON.stringify({foes:D.foes.map(f=>f.id),cards:D.cards.map(c=>c.id)}))")
+        try:
+            out = json.loads(subprocess.run(['node', '-e', js], cwd=root, capture_output=True, check=True, text=True).stdout)
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest('node not available')
+        sent = set(sum(wasteland.ENCOUNTER_FOES.values(), [])) | {f for f, _ in wasteland.BOSSES.values()}
+        sent |= set(wasteland.RAID_BOSSES) | {wasteland.RACE_BOSS}
+        self.assertEqual(sent - set(out['foes']), set())
+        minions = {c for _, m in wasteland.BOSSES.values() for c in m.get('startBoard', [])}
+        minions |= set(wasteland.RAID_MINIONS.values()) | set(wasteland.encounter_mods(4).get('startBoard', []))
+        self.assertEqual(minions - set(out['cards']), set())
+        self.assertEqual(len(wasteland.BOSSES), len(MAP['regions']))
 
 
 if __name__ == '__main__':
