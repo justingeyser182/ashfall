@@ -97,6 +97,8 @@ woods, across heath and marsh.
   within 150 m are dug up, and the stronghold within 1 km is stormed. Walking clears fog too.
 - **Real runs only**: back-road and new-ground caps, landmark salvage and encounters still come only from runs
   you did for real. A walk doesn't count as new ground, so running it later still pays.
+- **Top-up**: the App's `bonus_km` setting (Settings, Apps, Ashfall, Configuration) adds that many km to the
+  wallet on top of your runs, for testing or a treat. Set it back to 0 to take what's left of it away.
 - Your scout starts at the middle of your runs and stays where it last stopped. Runs you had before the wallet
   existed count. One tap walk is at most 60 km; one joystick batch at most 25 km.
 - **The fog stays fog**: under it you see the old roads and nothing else. No places, hidden "?" marks, cache

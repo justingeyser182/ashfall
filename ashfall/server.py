@@ -44,7 +44,7 @@ CRATE_PARTS_BONUS = 1.5  # faction crates return 50% more Scrap Parts for duplic
 DEFAULT_OPTIONS = {'ledger_entity': 'todo.ashfall_ledger', 'duel_win_caps': 20, 'scrap_crate_price': 150,
                    'rare_cache_price': 900, 'hoard_price': 5000,
                    'activity_entity': '', 'tracker_entity': '', 'map_sports': 'Run,TrailRun,Walk,Hike',
-                   'race_day': ''}
+                   'race_day': '', 'bonus_km': 0}
 PLACES_HELPER = 'input_number.ashfall_places_discovered'
 ROUTE_SYNC_S = 60      # read the activity sensor at most this often
 BACKFILL_DAYS = 30     # on the first map visit, read this much of the sensor's history
@@ -972,8 +972,13 @@ class Ashfall:
     def wallet(self):
         db = self.save.db
         earned = db.execute('SELECT COALESCE(SUM(km), 0) FROM run_stats').fetchone()[0]
+        try:  # bonus_km in the App's settings: a hand top-up, on top of real runs
+            bonus = max(0.0, float(self.opts.get('bonus_km') or 0))
+        except (TypeError, ValueError):
+            bonus = 0.0
+        earned += bonus
         spent = db.execute('SELECT COALESCE(SUM(km), 0) FROM trips').fetchone()[0]
-        return {'km': round(max(0.0, earned - spent), 2), 'earned': round(earned, 2), 'spent': round(spent, 2)}
+        return {'km': round(max(0.0, earned - spent), 2), 'earned': round(earned, 2), 'spent': round(spent, 2), 'bonus': round(bonus, 2)}
 
     def scout(self):
         """Where your scout stands: the end of the last trip, else the middle of your runs, else Norwich."""

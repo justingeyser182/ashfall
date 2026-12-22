@@ -834,6 +834,17 @@ class TravelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, msg):
                 app.travel_preview(body)
 
+    def test_bonus_km_setting_tops_up_the_wallet(self):
+        app = self.app()
+        self.ran(app)
+        before = app.wallet()
+        app.opts['bonus_km'] = 30
+        after = app.wallet()
+        self.assertAlmostEqual(after['km'], before['km'] + 30, places=2)
+        self.assertEqual(after['bonus'], 30)
+        app.opts['bonus_km'] = 'junk'
+        self.assertAlmostEqual(app.wallet()['km'], before['km'], places=2)
+
     def test_joystick_walk_pays_finds_and_joins_one_trail(self):
         app = self.app()
         st = self.ran(app)
