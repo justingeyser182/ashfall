@@ -8,8 +8,8 @@ Ten regions (one per region boss), snow peaks, canyons, deep forest, a lake dist
 harbour city, all joined by old paths with bridges over the rivers. Writes, in ashfall/www:
 
   map.json        places, regions, paths and rivers (the same schema the App always read, plus 3D extras)
-  world.png       the land for the screen: R, G = height ((h + 100) * 10, high and low byte), B = class * 16,
-                  A = 255 - water depth * 10 (rivers and lakes; the sea is everything below 0)
+  world.png       the land for the screen: R, G = height ((h + 100) * 10, high and low byte), B = class * 16 + water depth (half metres),
+                  A = 255 (the sea is everything below 0)
   terrain.bin.gz  the land for the App: one class byte per cell, then a coarse 4 x 4 effort grid
   terrain.json    the box, cell size, class names and what each class costs to walk
 
@@ -266,6 +266,16 @@ cls[depth > 2.0] = DEEP
 
 # ---- places -----------------------------------------------------------------------------------------------
 print('founding towns')
+# how far each cell is from water, in cells (up to 40): towns keep well back from lakes, rivers and the sea
+wet = np.isin(cls, (SEA, DEEP, SHALLOWS)) | (depth > 0.05)
+dry = np.full((N, N), 40, np.int16)
+front = wet.copy()
+dry[front] = 0
+for k in range(1, 40):
+    g2 = front.copy()
+    g2[1:, :] |= front[:-1, :]; g2[:-1, :] |= front[1:, :]; g2[:, 1:] |= front[:, :-1]; g2[:, :-1] |= front[:, 1:]
+    dry[g2 & ~front] = k
+    front = g2
 FIRST = ['Ash', 'Cinder', 'Rust', 'Thorn', 'Brine', 'Gloam', 'Marrow', 'Wick', 'Bram', 'Cold', 'Dun', 'Ember',
          'Fallow', 'Grim', 'Hart', 'Iron', 'Kettle', 'Lark', 'Moss', 'Nettle', 'Oak', 'Pike', 'Raven', 'Salt',
          'Tallow', 'Umber', 'Wither', 'Yarrow', 'Bone', 'Copper', 'Drift', 'Flint', 'Gorse', 'Heron', 'Mire',
@@ -305,8 +315,9 @@ def name(kind):
     raise RuntimeError('out of names')
 
 
-def buildable(r, c, steep=0.22):
-    return 0 < r < N - 1 and 0 < c < N - 1 and cls[r, c] not in (SEA, DEEP, SHALLOWS, CLIFF) and slope[r, c] < steep and h[r, c] > 0.5
+def buildable(r, c, steep=0.22, away=3):
+    return (0 < r < N - 1 and 0 < c < N - 1 and cls[r, c] not in (SEA, DEEP, SHALLOWS, CLIFF) and slope[r, c] < steep and h[r, c] > 0.5
+            and dry[r, c] >= away)
 
 
 def to_ll(r, c):
@@ -340,7 +351,7 @@ LANDMARKS = {
 HIDDEN = (('legendary', 4), ('relic', 26), ('rare', 70))
 for i, (rname, cx, cy, tier, col, boss, th) in enumerate(REGIONS):
     r0, c0 = cell_of(cx, cy)
-    best = min(((r0 + dr, c0 + dc) for dr in range(-120, 121, 3) for dc in range(-120, 121, 3) if buildable(r0 + dr, c0 + dc, 0.2)),
+    best = min(((r0 + dr, c0 + dc) for dr in range(-150, 151, 3) for dc in range(-150, 151, 3) if buildable(r0 + dr, c0 + dc, 0.2, 14)),
                key=lambda p: math.hypot(p[0] - r0, p[1] - c0))
     put('town', *best, i)
     mine = np.argwhere(region == i)
@@ -359,7 +370,7 @@ for i, (rname, cx, cy, tier, col, boss, th) in enumerate(REGIONS):
             r, c = max(0, r - 25) + a[0], max(0, c - 25) + a[1]
             ok = cls[r, c] not in (SEA, DEEP, SHALLOWS) and spaced(r, c, 700)
         else:
-            ok = buildable(r, c, 0.3 if kind != 'village' else 0.2) and spaced(r, c, 650 if kind == 'village' else 450)
+            ok = buildable(r, c, 0.3 if kind != 'village' else 0.2, 6 if kind == 'village' else 3) and spaced(r, c, 650 if kind == 'village' else 450)
         if not ok:
             continue
         hidden = ''
@@ -491,8 +502,11 @@ m = {'v': 2, 'world': 'ashlands-1', 'name': 'The Ashlands', 'credit': 'The Ashla
 with open(os.path.join(WWW, 'map.json'), 'w') as f:
     json.dump(m, f, separators=(',', ':'))
 hq = np.clip((h + 100.0) * 10.0, 0, 65535).astype(np.uint16)
-dq = np.clip(np.round(depth * 10), 0, 255).astype(np.uint8)
-rgb = np.stack([(hq >> 8).astype(np.uint8), (hq & 255).astype(np.uint8), (cls * 16).astype(np.uint8), 255 - dq], axis=-1)
+# water depth in the low 4 bits of blue, half-metre steps: browsers premultiply alpha when they read a picture,
+# which would spoil the height bytes under every lake, so alpha stays 255
+dq = np.clip(np.round(depth * 2), 0, 15).astype(np.uint8)
+rgb = np.stack([(hq >> 8).astype(np.uint8), (hq & 255).astype(np.uint8), (cls * 16 + dq).astype(np.uint8),
+                np.full_like(dq, 255)], axis=-1)
 Image.fromarray(rgb, 'RGBA').save(os.path.join(WWW, 'world.png'), optimize=True)
 coarse_eff = eff[cls].reshape(N // COARSE, COARSE, N // COARSE, COARSE)
 ok = (coarse_eff > 0).sum(axis=(1, 3))
@@ -505,7 +519,7 @@ with open(os.path.join(WWW, 'terrain.json'), 'w') as f:
     json.dump({'v': 2, 'world': 'ashlands-1', 'bbox': [WEST, south, east, NORTH], 'dlon': DLON, 'dlat': DLAT,
                'cols': N, 'rows': N, 'scale': 16, 'classes': [c[0] for c in CLASSES],
                'effort': [c[1] for c in CLASSES], 'colours': [c[2] for c in CLASSES],
-               'height': {'offset': -100, 'step': 0.1}, 'water': 'alpha = 255 - depth * 10 (rivers and lakes above the sea)', 'credit': m['credit']}, f)
+               'height': {'offset': -100, 'step': 0.1}, 'water': 'blue & 15 = depth in half metres (rivers and lakes above the sea); class = blue >> 4', 'credit': m['credit']}, f)
 counts = np.bincount(cls.ravel(), minlength=len(CLASSES))
 print({CLASSES[i][0]: round(counts[i] / cls.size * 100, 1) for i in range(len(CLASSES))})
 print('height', round(float(h.min()), 1), round(float(h.max()), 1),

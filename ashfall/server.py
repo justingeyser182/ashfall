@@ -823,8 +823,8 @@ class Ashfall:
                 self.sync_routes()
             unlocked = self.unlocked()
             db = self.save.db
-            found = {r[0]: {'ts': r[1], 'how': r[2], 'caps': r[3]}
-                     for r in db.execute('SELECT place_id, ts, how, caps FROM discoveries')}
+            found = {r[0]: {'ts': r[1], 'how': r[2], 'caps': r[3]}   # places in this world (finds on an old map stay in the save)
+                     for r in db.execute('SELECT place_id, ts, how, caps FROM discoveries') if r[0] in self.map['by_id']}
             regions = []
             renown = self.renown()
             beaten = {r[0] for r in db.execute('SELECT region FROM bosses')}

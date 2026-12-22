@@ -12,6 +12,7 @@
   html, body { margin: 0; height: 100%; background: #1a120c; overflow: hidden; user-select: none; }
   body { font-variant-numeric: tabular-nums; }
   canvas { display: block; margin: 0 auto; touch-action: none; -webkit-touch-callout: none; }
+  #game { position: relative; z-index: 1; }
   /* Long-press card view: drawn at the screen's own resolution, so it stays readable on a phone. */
   #zoom { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; gap: 16px;
     padding: 12px; box-sizing: border-box; background: rgba(15, 8, 4, 0.82); z-index: 5; flex-direction: row;
@@ -85,6 +86,7 @@ function fit() {
   canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
   ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = true;
   if (window.Ashfall3D) Ashfall3D.scale = r;
+  if (window.AshWorld && AshWorld.ok) { const b = canvas.getBoundingClientRect(); AshWorld.resize(b.left, b.top, b.width, b.height); }
 }
 addEventListener('resize', fit); fit();
 function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
@@ -125,6 +127,7 @@ canvas.addEventListener('pointerdown', e => {
   view.ptrs.set(e.pointerId, p);
   if (view.ptrs.size !== 2) return;
   const [a, b] = [...view.ptrs.values()];
+  if (scene === 'world') return;
   if (scene === 'map' && typeof MAP_VIEW !== 'undefined' && [a, b].some(q => { const w = { x: view.x + q.x / view.z, y: view.y + q.y / view.z }; return inside(MAP_VIEW, w.x, w.y); })) return;
   const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   view.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: view.z, wx: view.x + m.x / view.z, wy: view.y + m.y / view.z };
@@ -1367,26 +1370,32 @@ function setRoutes(routes) {
   }
   wl.cleared = near; wl.clearMemo = null;
 }
-// ---- The land (tools/build_terrain.py): one 50 m cell per pixel, value = class * 32 ----------------------
-// sea, open ground, ruins, heath, woods, marsh, shallow water, deep water. The sea and deep water block the way;
-// the rest cost EFFORT km from the wallet for each km walked (the App holds the same table and checks every walk).
-const TER_NAME = ['SEA', 'OPEN GROUND', 'RUINS', 'HEATH', 'WOODS', 'MARSH', 'SHALLOWS', 'DEEP WATER'];
-const EFFORT = [0, 1.0, 1.15, 1.2, 1.4, 1.7, 2.0, 0];
-const TER_RGB = [null, [216, 196, 151], [150, 128, 108], [190, 160, 112], [122, 148, 82], [104, 150, 128], [120, 172, 196], [58, 104, 138]];
-const ter = { meta: null, cls: null, img: null, loading: false };
-async function loadTerrain() {
-  if (ter.loading || ter.meta) return; ter.loading = true;
+// ---- The land (tools/build_world.py): world.png holds each cell's height (R, G), ground class (B >> 4) and water
+// depth (B & 15, half metres). terrain.json names the classes, their colours and what each costs to walk: a class
+// that costs 0 blocks the way. The App holds the same table and checks every walk.
+let TER_NAME = [], EFFORT = [], TER_RGB = [];
+const ter = { meta: null, cls: null, img: null, loading: false, p: null };
+function loadTerrain() { return ter.p || (ter.p = loadTerrain_()); }
+async function loadTerrain_() {
+  ter.loading = true;
   try {
     const meta = await (await fetch('terrain.json')).json();
-    const im = new Image(); im.src = 'terrain.png'; await im.decode();
+    const im = new Image(); im.src = 'world.png'; await im.decode();
     const w = meta.cols, h = meta.rows, c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
-    const px = g.getImageData(0, 0, w, h), cls = new Uint8Array(w * h), out = g.createImageData(w, h);
-    for (let i = 0; i < w * h; i++) {
-      const k = cls[i] = Math.round(px.data[i * 4] / meta.scale), rgb = TER_RGB[k];
-      if (!rgb) continue; // the sea stays the map's own colour
-      const n = ((i * 2654435761) >>> 24) % 14 - 7; // a little grain, so the land doesn't look printed
-      out.data[i * 4] = rgb[0] + n; out.data[i * 4 + 1] = rgb[1] + n; out.data[i * 4 + 2] = rgb[2] + n; out.data[i * 4 + 3] = 255;
+    const px = g.getImageData(0, 0, w, h).data, n = w * h, cls = new Uint8Array(n), dep = new Uint8Array(n), hgt = new Float32Array(n);
+    const hs = meta.height || { offset: -100, step: 0.1 };
+    for (let i = 0; i < n; i++) { hgt[i] = (px[i * 4] * 256 + px[i * 4 + 1]) * hs.step + hs.offset; cls[i] = px[i * 4 + 2] >> 4; dep[i] = px[i * 4 + 2] & 15; }
+    TER_NAME = meta.classes.map(t => t.toUpperCase()); EFFORT = meta.effort.map(e => e || 0);
+    TER_RGB = meta.colours.map(hx => [1, 3, 5].map(k => parseInt(hx.slice(k, k + 2), 16)));
+    // the map's colours: each class, shaded by the hills (lit from the north-west), a little grain
+    const out = g.createImageData(w, h), cell = meta.dlat * MY;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, k = cls[i], rgb = TER_RGB[k] || [0, 0, 0];
+      const dx = hgt[y * w + Math.min(w - 1, x + 1)] - hgt[y * w + Math.max(0, x - 1)], dy = hgt[Math.min(h - 1, y + 1) * w + x] - hgt[Math.max(0, y - 1) * w + x];
+      const wet = k === 0 || dep[i] > 0, sh = wet ? 1 : Math.max(0.55, Math.min(1.4, 1 - (dx + dy) / (2 * cell) * 0.9));
+      const gr = ((i * 2654435761) >>> 24) % 10 - 5;
+      out.data[i * 4] = rgb[0] * sh + gr; out.data[i * 4 + 1] = rgb[1] * sh + gr; out.data[i * 4 + 2] = rgb[2] * sh + gr; out.data[i * 4 + 3] = 255;
     }
     g.putImageData(out, 0, 0);
     // cut into tiles: drawing from one huge canvas is slow on phones, even a small part of it
@@ -1395,11 +1404,10 @@ async function loadTerrain() {
       const tw = Math.min(T, w - tx), th = Math.min(T, h - ty), q = document.createElement('canvas'); q.width = tw; q.height = th;
       q.getContext('2d').drawImage(c, tx, ty, tw, th, 0, 0, tw, th); tiles.push({ q, tx, ty, tw, th });
     }
-    const ov = document.createElement('canvas'); ov.width = Math.ceil(w / 4); ov.height = Math.ceil(h / 4); // for county views
+    const ov = document.createElement('canvas'); ov.width = Math.ceil(w / 4); ov.height = Math.ceil(h / 4); // whole-world views and the minimap
     const og = ov.getContext('2d'); og.imageSmoothingQuality = 'high'; og.drawImage(c, 0, 0, ov.width, ov.height);
-    const img = tiles; ter.ov = ov;
     const [lo0, , , la1] = meta.bbox, [x0, y0] = proj(la1, lo0), [x1, y1] = proj(la1 - h * meta.dlat, lo0 + w * meta.dlon);
-    Object.assign(ter, { meta, cls, img, x0, y0, x1, y1 });
+    Object.assign(ter, { meta, cls, dep, hgt, img: tiles, ov, x0, y0, x1, y1 });
   } catch (e) { console.warn('terrain', e); }
   ter.loading = false;
 }
@@ -1410,81 +1418,18 @@ function terAt(x, y) {
   const i = Math.floor((lon - lo0) / M.dlon), j = Math.floor((la1 - lat) / M.dlat);
   return i >= 0 && j >= 0 && i < M.cols && j < M.rows ? ter.cls[j * M.cols + i] : 0;
 }
-// ---- Real roads (OpenStreetMap, via Overture Maps): main roads at once, the rest in tiles as you zoom ----
-// Class codes follow roads/z0.json "classes". [width at street zoom, colour, dashed, ink casing]
-const ROAD_STYLE = [[9, '#d9682b', 0, 1], [8, '#e0873a', 0, 1], [7, '#eab04a', 0, 1], [6, '#f0cc6a', 0, 1], [5, '#f6ead0', 0, 1],
-  [4, '#f6ead0', 0, 1], [3.5, '#efe3c6', 0, 1], [3.5, '#efe3c6', 0, 1], [2.2, '#e5d7b6', 0, 0], [3, '#e9d3c0', 0, 1],
-  [2.2, '#7a5530', 1, 0], [2.2, '#6f8a3a', 1, 0], [2, '#3a8ab0', 1, 0], [1.8, '#8a4a3a', 1, 0], [1.8, '#7a5530', 1, 0], [1.8, '#8a4a3a', 1, 0], [2, '#d8c8a8', 0, 0]];
-const ROAD_ORDER = [16, 15, 14, 13, 12, 11, 10, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0];
-const rd = { meta: null, z0: null, tiles: new Map(), cache: null, key: '' };
-function roadLines(obj) {
-  const out = {};
-  for (const [c, list] of Object.entries(obj.c)) out[c] = list.map(s => { const pts = decodePoly(s), a = new Float32Array(pts.length * 2); pts.forEach((q, i) => { a[2 * i] = q[0]; a[2 * i + 1] = q[1]; }); return a; });
-  return out;
-}
-async function loadRoads() {
-  if (rd.meta) return;
-  rd.meta = { loading: true };
-  try { const m = await (await fetch('roads/z0.json')).json(); rd.meta = m; rd.z0 = roadLines(m); }
-  catch (e) { rd.meta = { failed: true }; }
-}
-function roadTile(z, key) {
-  const k = z + ':' + key;
-  if (!rd.tiles.has(k)) {
-    rd.tiles.set(k, null);
-    fetch(`roads/z${z}_${key}.json`).then(r => r.json()).then(o => { rd.tiles.set(k, roadLines(o)); rd.key = ''; }).catch(() => {});
+// ---- Paths between the settlements (map.json roads): drawn on the map, and through the fog ---------------------
+function drawPaths(g, alpha) {
+  const d = wl.data, v = wl.view; if (!d || !d.roadP || !v) return;
+  const k = Math.max(0.5, Math.min(2.6, v.s * 40));
+  g.save(); g.globalAlpha = alpha; g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const pass of [0, 1]) for (const major of [false, true]) {
+    g.beginPath();
+    d.roadP.forEach((pts, n) => { if ((d.roads[n].type === 'major') !== major) return; pts.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); i ? g.lineTo(sx, sy) : g.moveTo(sx, sy); }); });
+    const wd = (major ? 2.4 : 1.4) * k;
+    g.strokeStyle = pass ? (major ? '#efd9a0' : '#e0c890') : A.INK; g.lineWidth = pass ? wd : wd + 2; g.setLineDash(pass && !major ? [wd * 2.5, wd * 2] : []); g.stroke();
   }
-  return rd.tiles.get(k);
-}
-// The levels and tiles a view needs: minor roads from about 1 km = 15 px, paths from 1 km = 60 px.
-function roadLayers(v) {
-  const m = rd.meta; if (!m || !m.tiles) return [];
-  const layers = [rd.z0];
-  const [la1, lo0] = unproj(...toWorld(MAP_VIEW.x, MAP_VIEW.y)), [la0, lo1] = unproj(...toWorld(MAP_VIEW.x + MAP_VIEW.w, MAP_VIEW.y + MAP_VIEW.h));
-  for (const [z, min] of [[1, 0.015], [2, 0.06]]) {
-    if (v.s < min) continue;
-    const T = m.tiles[z], have = new Set(T.keys);
-    for (let i = Math.floor((lo0 - m.bbox[0]) / T.w) - 1; i <= Math.floor((lo1 - m.bbox[0]) / T.w) + 1; i++)
-      for (let j = Math.floor((la0 - m.bbox[1]) / T.h) - 1; j <= Math.floor((la1 - m.bbox[1]) / T.h) + 1; j++) {
-        if (!have.has(i + '_' + j)) continue;
-        const t = roadTile(z, i + '_' + j); if (t) layers.push(t);
-      }
-  }
-  return layers;
-}
-// Roads go on their own canvas, drawn a margin wider than the view. Panning, gliding and small zooms just move
-// and scale that picture; it is redrawn only when the view leaves the margin, zooms a lot or new tiles arrive.
-const ROAD_PAD = 0.35; // margin on each side, as a share of the view
-function drawRoads(g) {
-  const v = wl.view, V = MAP_VIEW; if (!rd.z0) { loadRoads(); return; }
-  const layers = roadLayers(v), r = (devicePixelRatio || 1) * viewScale * view.z;
-  if (!rd.cache) rd.cache = document.createElement('canvas');
-  const c = rd.cache, C = rd.at;
-  const stale = !C || C.n !== layers.length || C.r !== r || Math.abs(Math.log(v.s / C.s)) > 0.22 ||
-    Math.abs(v.cx - C.cx) * v.s > V.w * ROAD_PAD * 0.8 || Math.abs(v.cy - C.cy) * v.s > V.h * ROAD_PAD * 0.8 || rd.key === '';
-  if (stale) {
-    rd.key = 'ok'; rd.at = { cx: v.cx, cy: v.cy, s: v.s, n: layers.length, r };
-    const w = V.w * (1 + 2 * ROAD_PAD), h = V.h * (1 + 2 * ROAD_PAD);
-    c.width = Math.round(w * r); c.height = Math.round(h * r);
-    const q = c.getContext('2d'); q.setTransform(r, 0, 0, r, 0, 0); q.lineCap = 'round'; q.lineJoin = 'round';
-    const k = Math.max(0.25, Math.min(1.6, v.s * 3.2)), ox = w / 2 - v.cx * v.s, oy = h / 2 - v.cy * v.s;
-    const x0 = (v.cx - w / 2 / v.s), x1 = (v.cx + w / 2 / v.s), y0 = (v.cy - h / 2 / v.s), y1 = (v.cy + h / 2 / v.s);
-    const trace = cls => { q.beginPath(); for (const L of layers) for (const a of L[cls] || []) {
-      let inView = false; for (let i = 0; i < a.length; i += 2) if (a[i] > x0 && a[i] < x1 && a[i + 1] > y0 && a[i + 1] < y1) { inView = true; break; }
-      if (!inView) continue;
-      q.moveTo(a[0] * v.s + ox, a[1] * v.s + oy); for (let i = 2; i < a.length; i += 2) q.lineTo(a[i] * v.s + ox, a[i + 1] * v.s + oy); } };
-    for (const pass of [0, 1]) for (const cls of ROAD_ORDER) {
-      const [wd, col, dash, casing] = ROAD_STYLE[cls], far = cls <= 3 ? Math.max(1.2, wd * k) : Math.max(0.8, wd * k);
-      if (pass === 0 && !casing) continue;
-      trace(cls);
-      if (pass === 0) { q.setLineDash([]); q.strokeStyle = A.INK; q.lineWidth = far + Math.max(1.2, 2.4 * k); q.stroke(); }
-      else { q.setLineDash(dash ? [far * 2.2, far * 1.8] : []); q.strokeStyle = col; q.lineWidth = far; q.stroke(); }
-    }
-    q.setLineDash([]);
-  }
-  const A_ = rd.at, f = v.s / A_.s, w = V.w * (1 + 2 * ROAD_PAD) * f, h = V.h * (1 + 2 * ROAD_PAD) * f;
-  const [sx, sy] = toScreen(A_.cx, A_.cy);
-  g.drawImage(c, sx - w / 2, sy - h / 2, w, h);
+  g.restore();
 }
 async function loadMap() {
   if (wl.loading) return; wl.loading = true;
@@ -1497,14 +1442,15 @@ async function loadMap() {
       d.landP = d.land.map(l => ({ home: l.home, pts: l.ring.map(([lo, la]) => proj(la, lo)) }));
       d.roadP = d.roads.map(r => r.line.map(([lo, la]) => proj(la, lo)));
       d.regions.forEach(r => { [r.x, r.y] = proj(r.lat, r.lon); });
-      wl.data = d; wl.regionImg = regionRaster(d); loadRoads(); loadTerrain();
+      wl.data = d; wl.regionImg = regionRaster(d); loadTerrain();
       if (!wl.view) mapFit();
     }
     if (live.on) { wl.st = await api('api/map'); setRoutes(wl.st.routes); if (!wl.fitted) { if (!centreOnScout()) mapFit(); wl.fitted = true; } }
   } catch (e) { wl.msg = 'Map: ' + e.message; }
   wl.loading = false;
 }
-function goMap() { jw.stick = [0, 0]; jw.id = null; wl.sel = null; wl.pick = null; wl.trip = null; wl.follow = true; wl.fling = null; wl.msg = ''; scene = 'map'; liveRefresh(); loadMap(); }
+function goAtlas() { jw.stick = [0, 0]; jw.id = null; wl.sel = null; wl.pick = null; wl.trip = null; wl.follow = true; wl.fling = null; wl.msg = ''; wl.fitted = false; scene = 'map'; liveRefresh(); loadMap(); }
+function goMap() { goWorld(); }
 // Each region's colour on a coarse grid, drawn under the land clip.
 function regionRaster(d) {
   const [lo0, la0, lo1, la1] = d.bbox, cw = 240, ch = 200, c = document.createElement('canvas');
@@ -1591,24 +1537,46 @@ function clearedAt(lat, lon) {
   const yes = wl.routes.concat(wl.trips).some(r => r.pts.some(q => (q[0] - x) ** 2 + (q[1] - y) ** 2 < r2));
   wl.clearMemo.set(k, yes); return yes;
 }
+// Taps on the side panel, shared by the map and the 3D world. True when the tap was the panel's.
+function sidePanelTap(x, y) {
+  if (wl.trip) { if (inside(MAP_BTN.claim, x, y)) { goTrip(); return true; } return x > 930; }
+  const canTravel = live.on && wl.st && wl.st.travel && wl.st.travel.on;
+  if (wl.sel && inside(MAP_BTN.scout, x, y)) {
+    if (isWaypoint(wl.sel) && live.on) { warpTo(wl.sel); return true; }
+    if (canTravel) { planTrip({ place: wl.sel, at: [wl.sel.x, wl.sel.y] }); sfx.click(); return true; }
+  }
+  if (wl.sel && inside(MAP_BTN.claim, x, y) && isNear(wl.sel)) { mapClaim(wl.sel); return true; }
+  if (wl.pick && inside(MAP_BTN.claim, x, y)) { pickAct(wl.pick); return true; }
+  const st = wl.st;
+  if (!wl.sel && !wl.pick && st) {
+    for (const k of ['week', 'regions']) if (inside(MAP_TAB[k], x, y)) { wl.tab = k; sfx.click(); return true; }
+    if (wl.tab === 'week' && inside(RAID_BTN, x, y)) { startFight('raid', null); return true; }
+    if (wl.tab === 'regions') for (let i = 0; i < st.regions.length; i++) if (inside(regionRow(i), x, y)) { wl.pick = { t: 'boss', r: i }; sfx.click(); return true; }
+  }
+  return false;
+}
+const isWaypoint = p => (p.kind === 'town' || p.kind === 'beacon') && isFound(p);
+// Fast travel, free, to a town or beacon you have found
+async function warpTo(p) {
+  if (wl.busy || !live.on) return;
+  wl.busy = true; wl.msg = '';
+  try {
+    const r = await api('api/warp', { place: p.id });
+    liveSet(r.state); wl.st = r.map; setRoutes(r.map.routes); walkReset();
+    wl.sel = null; wl.pick = null; wl.trip = null; wv.lastStamp = null; wv.panel = false;
+    if (scene !== 'world') goWorld();
+    wv.banner = { text: p.name.toUpperCase(), sub: 'FAST TRAVEL', t: performance.now() / 1000 }; sfx.power();
+  } catch (e) { wl.msg = e.message; sfx.nope(); }
+  wl.busy = false;
+}
 function mapTap(x, y) {
-  if (inside(MAP_BTN.back, x, y)) { scene = 'title'; return; }
+  if (inside(MAP_BTN.back, x, y)) { goWorld(); return; }
   if (inside(MAP_BTN.zin, x, y)) { wl.zs = Math.min(MAX_S, (wl.zs || wl.view.s) * 1.8); return; }
   if (inside(MAP_BTN.zout, x, y)) { wl.zs = Math.max(MIN_S, (wl.zs || wl.view.s) / 1.8); return; }
   if (inside(MAP_BTN.fit, x, y)) { wl.follow = false; wl.fling = null; mapFit(); return; }
-  if (wl.trip) { if (inside(MAP_BTN.claim, x, y)) { goTrip(); return; } if (x > 930) return; }
-  const canTravel = live.on && wl.st && wl.st.travel && wl.st.travel.on;
-  if (canTravel && wl.sel && inside(MAP_BTN.scout, x, y)) { planTrip({ place: wl.sel, at: [wl.sel.x, wl.sel.y] }); sfx.click(); return; }
   if (inside(MAP_BTN.me, x, y) && wl.st && wl.st.scout) { wl.follow = true; wl.fling = null; if (wl.view.s < 0.03) wl.zs = 0.06; sfx.click(); return; }
-  if (wl.sel && inside(MAP_BTN.claim, x, y)) { mapClaim(wl.sel); return; }
-  if (wl.pick && inside(MAP_BTN.claim, x, y)) { pickAct(wl.pick); return; }
-  const st = wl.st;
-  if (!wl.sel && !wl.pick && !wl.trip && st) {
-    for (const k of ['week', 'regions']) if (inside(MAP_TAB[k], x, y)) { wl.tab = k; sfx.click(); return; }
-    if (wl.tab === 'week' && inside(RAID_BTN, x, y)) { startFight('raid', null); return; }
-    if (wl.tab === 'regions') for (let i = 0; i < st.regions.length; i++) if (inside(regionRow(i), x, y)) { wl.pick = { t: 'boss', r: i }; sfx.click(); return; }
-  }
-  if (joyOn() && Math.hypot(x - JOY.x, y - JOY.y) < JOY.r + 26) return; // the stick's own finger
+  if (sidePanelTap(x, y)) return;
+  const canTravel = live.on && wl.st && wl.st.travel && wl.st.travel.on;
   if (!inside(MAP_VIEW, x, y) || !wl.data || !wl.view) { if (x > 930 && (wl.sel || wl.pick) && y < 140) { wl.sel = null; wl.pick = null; } return; }
   if (wl.trip) { wl.trip = null; return; } // a tap on the map cancels a planned trip
   const pk = overlayAt(x, y);
@@ -1696,7 +1664,7 @@ function drawWeek(X) {
     bar(X + 6, 160, 304, 20, R.hp / R.max, red, R.won ? 'BEATEN' : `${R.hp} / ${R.max} HP · PHASE ${R.phase}`);
     body(R.race ? `Race day: ${R.race[1]} lands the last blow` : `Planned sessions this week hit it: ${R.training} dmg`, X + 6, 194, 12, A.INK);
     const shn = R.stronghold ? R.stronghold.name.split(',')[0].slice(0, 24) : '';
-    body(R.stronghold ? (R.stronghold.done ? `Stronghold ${shn}: stormed` : `Run within 1 km of ${shn}: +50`) : 'No stronghold near your runs yet', X + 6, 212, 12, '#5a4a3a');
+    body(R.stronghold ? (R.stronghold.done ? `Stronghold ${shn}: stormed` : `Walk your scout to ${shn}: +50`) : 'No stronghold this week', X + 6, 212, 12, '#5a4a3a');
     button(RAID_BTN, R.won ? 'RAID BEATEN' : R.tried_today ? 'NEXT RAID DUEL TOMORROW' : wl.busy ? '...' : `RAID DUEL (BOSS ${Math.min(R.hp, 40)} HP)`, R.won ? '#3aa040' : '#a8201a', R.can_fight && !wl.busy, R.can_fight, 15);
   }
   const b = wk.bounty, unit = b.kind === 'backroad' || b.kind === 'newground' ? ' km' : '';
@@ -1705,11 +1673,11 @@ function drawWeek(X) {
   bar(X + 6, 322, 304, 16, b.progress / b.target, '#f2a020', b.done ? 'DONE' : `${b.progress} / ${b.target}${unit}`);
   const nf = wk.caches.filter(c => c.found).length;
   body('TREASURE CACHES', X + 6, 360, 14, A.INK); body(`${nf} / ${wk.caches.length}`, X + 312, 360, 14, '#c8943a', 'right');
-  body(wk.caches.length ? 'Buried off the main roads, under the fog:' : 'Caches appear once a run is read', X + 6, 378, 12, '#5a4a3a');
+  body(wk.caches.length ? 'Buried out in the wilds, under the fog:' : 'Caches appear once a run is read', X + 6, 378, 12, '#5a4a3a');
   if (wk.caches.length) body(`pass within ${wk.cache_find_m} m to dig one up. Gone at week end.`, X + 6, 394, 12, '#5a4a3a');
   const n = (st.encounters || []).length;
   body('ENCOUNTERS', X + 6, 420, 14, A.INK); body(String(n), X + 312, 420, 14, '#e8322b', 'right');
-  body(n ? 'Red marks on your routes: tap one to fight.' : 'Your next run brings one.', X + 6, 438, 12, '#5a4a3a');
+  body(n ? 'Red banners near your scout: walk up to fight.' : 'Your next real run brings one.', X + 6, 438, 12, '#5a4a3a');
   const r = (st.runs || [])[0];
   body('LAST RUN', X + 6, 466, 14, A.INK);
   if (r) {
@@ -1797,10 +1765,10 @@ function drawScoutLayer(g, path) {
 // ---- The joystick: walk the scout yourself, anywhere on dry land ------------------------------------------
 // Bottom left of the map (WASD or the arrow keys on a computer). The walk is drawn and the fog lifts at once;
 // every few seconds, and when you let go, the path goes to the App, which checks it and pays what it passed.
-const JOY = { x: 92, y: 534, r: 56 };
+const JOY = { x: 130, y: 590, r: 56 }, JOY_HOME = { x: 130, y: 590 };
 const jw = { id: null, stick: [0, 0], pos: null, trail: [], n: 0, pend: [], cost: 0, sentCost: 0, moving: false, locked: false,
   idle: 0, sendT: 0, inflight: false, ter: 1, bump: 0, t: 0 };
-const joyOn = () => !!(live.on && wl.st && wl.st.travel && wl.st.travel.on && wl.st.scout && wl.view && !wl.anim);
+const joyOn = () => scene === 'world' && !!W3 && !wl.anim && (!live.on || !!(wl.st && wl.st.travel && wl.st.travel.on && wl.st.scout));
 function joyMove(p) {
   let dx = p.x - JOY.x, dy = p.y - JOY.y; const d = Math.hypot(dx, dy);
   if (d > JOY.r) { dx *= JOY.r / d; dy *= JOY.r / d; }
@@ -1820,13 +1788,15 @@ function walkTick() {
   if (mag > 0.18 && joyOn()) {
     if (!jw.pos) { walkReset(); jw.pos = proj(...wl.st.scout); jw.trail = [jw.pos.slice()]; jw.pend = [wl.st.scout.slice()]; jw.sendT = now; }
     if (wl.trip) wl.trip = null;
-    wl.sel = null; wl.pick = null; wl.follow = true; wl.fling = null;
-    const left = wl.st.wallet.km - jw.cost - jw.sentCost;
+    wl.sel = null; wl.pick = null; wl.follow = true; wl.fling = null; wv.panel = false;
+    const left = live.on ? wl.st.wallet.km - jw.cost - jw.sentCost : 1e9; // away from Home Assistant: a free look round
     if (left <= 0.001) { if (now - jw.bump > 2) { wl.msg = 'Your wallet is empty: run for real to fill it'; sfx.nope(); jw.bump = now; } }
     else {
       const here = terAt(...jw.pos), e = EFFORT[here] || 1;
-      const sp = Math.max(12, Math.min(450, 90 / wl.view.s)) * Math.min(1, mag) / e; // a steady pace on screen, slower in woods and marsh
-      const step = sp * dt, ux = ix / mag, uy = iy / mag;
+      const sp = (jw.sprint ? 26 : 13) * Math.min(1, mag) / e; // metres a second: slower in woods, marsh and snow
+      // the stick turns with the camera: up on the stick is away from the camera
+      const fx = -Math.sin(wv.yaw), fz = -Math.cos(wv.yaw), rx = Math.cos(wv.yaw), rz = -Math.sin(wv.yaw);
+      const step = sp * dt, ux = (rx * ix - fx * iy) / mag, uy = (rz * ix - fz * iy) / mag;
       let nx = jw.pos[0] + ux * step, ny = jw.pos[1] + uy * step;
       const ok = (x, y) => EFFORT[terAt(x, y)] > 0;
       if (!ok(nx, ny)) { // slide along the shore
@@ -1839,12 +1809,13 @@ function walkTick() {
         if (c > left) { const f = left / c; nx = jw.pos[0] + (nx - jw.pos[0]) * f; ny = jw.pos[1] + (ny - jw.pos[1]) * f; c = left; }
         jw.cost += c; jw.pos = [nx, ny]; jw.moving = true; jw.ter = terAt(nx, ny);
         const last = jw.trail[jw.trail.length - 1];
-        if (Math.hypot(nx - last[0], ny - last[1]) >= 20) { jw.trail.push([nx, ny]); jw.pend.push(unproj(nx, ny)); jw.n++; }
+        if (Math.hypot(nx - last[0], ny - last[1]) >= 8) { jw.trail.push([nx, ny]); jw.pend.push(unproj(nx, ny)); jw.n++; }
       }
     }
     jw.idle = 0;
   } else if (jw.pos) jw.idle += dt;
   // send the path: every 3 s while walking, after a kilometre, and as soon as you let go
+  if (!live.on) return;
   if (jw.pos && !jw.inflight && jw.cost > 0 && (jw.idle > 0.3 || now - jw.sendT > 3 || jw.cost > 1)) walkSend(now);
   if (jw.pos && !jw.inflight && jw.cost === 0 && jw.idle > 0.6) walkReset();
 }
@@ -1866,6 +1837,7 @@ async function walkSend(now) {
       const got = r.trip.places.length ? ` (${r.trip.places.slice(0, 3).join(', ')}${r.trip.places.length > 3 ? '...' : ''})` : '';
       wl.msg = `+${r.trip.caps} caps${got}`; sfx.power();
     }
+    if (r.trip && r.trip.places && r.trip.places.length) wv.banner = { text: r.trip.places[0].toUpperCase(), sub: r.trip.places.length > 1 ? `DISCOVERED, AND ${r.trip.places.length - 1} MORE` : 'DISCOVERED', t: performance.now() / 1000 };
   } catch (e) {
     jw.sentCost = 0; wl.msg = e.message; sfx.nope();
     try { wl.st = await api('api/map'); setRoutes(wl.st.routes); } catch (_) {}
@@ -1913,7 +1885,7 @@ async function planTrip(T) {
     for (const [x, y] of mine.pre.pts) { fx = Math.max(fx, Math.abs(x - mx)); fy = Math.max(fy, Math.abs(y - my)); }
     const fit = Math.min((MAP_VIEW.w / 2 - 40) / fx, (MAP_VIEW.h / 2 - 40) / fy);
     wl.follow = true; wl.fling = null;
-    if (fit < wl.view.s) wl.zs = Math.max(MIN_S, fit);
+    if (wl.view && fit < wl.view.s) wl.zs = Math.max(MIN_S, fit);
   } catch (e) { if (wl.trip === mine) mine.err = e.message; }
 }
 async function goTrip() {
@@ -1925,7 +1897,7 @@ async function goTrip() {
     const pts = T.pre.pts, cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
     wl.anim = { id: r.trip.id, pts, cum, t0: performance.now() / 1000, dur: Math.max(2.2, Math.min(7, 1.6 + r.trip.km * 0.4)) };
-    wl.follow = true; wl.fling = null; wl.zs = Math.max(wl.view.s, Math.min(0.09, wl.view.s * 2.2));
+    wl.follow = true; wl.fling = null; if (wl.view) wl.zs = Math.max(wl.view.s, Math.min(0.09, wl.view.s * 2.2));
     wl.anim.done = () => { wl.st = r.map; setRoutes(r.map.routes); wl.msg = msg; if (r.trip.caps) sfx.power(); };
     wl.trip = null; wl.msg = '';
     const msg = r.trip.caps ? `Scout walked ${r.trip.km.toFixed(1)} km: +${r.trip.caps} caps` + (r.trip.places.length ? ` (${r.trip.places.slice(0, 3).join(', ')}${r.trip.places.length > 3 ? '...' : ''})` : '') : `Scout walked ${r.trip.km.toFixed(1)} km`;
@@ -2013,7 +1985,7 @@ function drawMap() {
   walkTick();
   mapCamera();
   ctx.drawImage(A.paper(W, H), 0, 0, W, H);
-  A.outlinedText(g, 'THE WASTELAND', 330, 50, 44, '#fff3dc', 'center', FONT, A.INK, 8);
+  A.outlinedText(g, d && d.name ? d.name.toUpperCase() : 'THE ASHLANDS', 330, 50, 44, '#fff3dc', 'center', FONT, A.INK, 8);
   if (live.on) { capsBadge(); walletBadge(); }
   A.inkFill(g, () => { g.beginPath(); g.roundRect(V.x - 4, V.y - 4, V.w + 8, V.h + 8, 12); }, '#2d4a52', 4);
   if (!d || !wl.view) { A.outlinedText(g, wl.msg || 'Loading the map...', V.x + V.w / 2, V.y + V.h / 2, 24, '#fff3dc', 'center', FONT, A.INK, 4); return drawMapSide(); }
@@ -2039,9 +2011,9 @@ function drawMap() {
   const R = wl.regionImg, [rx0, ry0] = toScreen(R.x0, R.y0), [rx1, ry1] = toScreen(R.x1, R.y1);
   g.globalAlpha = ter.img ? 0.16 : 0.33; g.imageSmoothingEnabled = false; g.drawImage(R.c, rx0, ry0, rx1 - rx0, ry1 - ry0); g.imageSmoothingEnabled = true; g.globalAlpha = 1;
   g.restore();
-  g.save(); g.globalAlpha = 0.6; drawRoads(g); g.restore(); // the old roads, now ruins: walk where you like
+  drawPaths(g, 0.8); // paths between the settlements
   drawFog(g);
-  g.save(); g.globalAlpha = 0.3; drawRoads(g); g.restore(); // roads, and only roads, show through the fog
+  drawPaths(g, 0.35); // paths, and only paths, show through the fog
   // your routes
   g.lineCap = 'round'; g.lineJoin = 'round';
   for (const r of wl.routes) { g.beginPath(); path(r.pts); g.strokeStyle = A.INK; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#f2a020'; g.lineWidth = 3; g.stroke(); }
@@ -2094,12 +2066,15 @@ function drawMap() {
   drawJoystick(g);
   drawMapSide();
 }
-function drawMapSide() {
+function drawMapSide(inWorld) {
   const g = ctx, st = wl.st, d = wl.data, X = 944;
   A.inkFill(g, () => { g.beginPath(); g.roundRect(X - 8, 84, 336, 566, 12); }, '#efe3c6', 4);
+  if (inWorld) button(WB.close, 'X', '#6a5a4a', true, false, 20);
+  else {
   button(MAP_BTN.back, 'BACK', '#6a5a4a', true, false, 22);
-  A.outlinedText(g, live.on && st && st.travel && st.travel.on ? 'Stick or WASD to walk · tap open ground to send your scout · drag to look · pinch to zoom' : 'Drag to move · pinch, wheel or +/- to zoom · tap a place', 540, 684, 13, '#fff3dc', 'center', FONT, A.INK, 3);
-  if (d) body((ter.meta ? d.credit.replace('Land: Natural Earth.', ter.meta.credit + '.') : d.credit) + (rd.meta && rd.meta.credit ? ' ' + rd.meta.credit + '.' : ''), 540, 704, 9, '#fff3dc', 'center');
+  A.outlinedText(g, live.on && st && st.travel && st.travel.on ? 'Tap open ground to send your scout · tap a found town or beacon to fast travel · drag and pinch to look' : 'Drag to move · pinch, wheel or +/- to zoom · tap a place', 540, 684, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  if (d) body(d.credit, 540, 704, 9, '#fff3dc', 'center');
+  }
   if (!live.on) { ['The map needs the Home Assistant App:', 'your Strava runs clear the fog and', 'find places that pay caps and cards.'].forEach((l, i) => body(l, X + 6, 130 + i * 24, 15, A.INK)); return; }
   if (!st) { body('Reading your runs...', X + 6, 130, 16, A.INK); return; }
   if (!st.enabled) { body(st.why, X + 6, 130, 13, '#a8201a'); }
@@ -2112,11 +2087,12 @@ function drawMapSide() {
     const lines = [`${hiddenNow ? 'Hidden cache' : KIND_LABEL[p.kind]} · ${R.name}, tier ${R.tier}`,
       found ? `Found ${found.ts.slice(0, 10)}${found.how !== 'route' ? ' (' + found.how + ')' : ''}: +${found.caps} caps` : isNear(p) ? 'A run passed close: claim it' : 'Not found yet',
       hiddenNow ? `Holds a ${p.hidden.toUpperCase()} card and 25 caps` : LANDMARK.has(p.kind) ? `Pays 25 caps and a card${live.st.skills.unlocked.includes('pathfinder') ? ' (+25 Pathfinder)' : ''}` : `Pays ${p.kind === 'town' ? 15 : 5} caps and 5 Scrap Parts`,
-      `Counts when a run passes within ${st.radius_m[p.kind]} m`];
+      `Found when your scout passes within ${st.radius_m[p.kind]} m`];
     lines.forEach((l, i) => body(l, X + 6, 154 + i * 26, 14, i === 1 && isNear(p) && !found ? '#a8201a' : A.INK));
-    if (!found) button(MAP_BTN.claim, wl.busy ? 'CLAIMING...' : st.phone || isNear(p) ? 'CLAIM: I WAS HERE' : 'CLAIM', '#d9682b', !wl.busy, isNear(p), 20);
-    if (canTravel) button(MAP_BTN.scout, 'SEND SCOUT HERE', TRIP_COL, true, false, 18);
-    body(isNear(p) ? 'A route passed just outside the ring.' : st.phone ? 'Claim uses your phone\'s location now.' : '', X + 6, 572, 12, '#5a4a3a');
+    if (!found && isNear(p)) button(MAP_BTN.claim, wl.busy ? 'CLAIMING...' : 'CLAIM: I WAS HERE', '#d9682b', !wl.busy, true, 20);
+    if (isWaypoint(p)) button(MAP_BTN.scout, wl.busy ? 'TRAVELLING...' : 'FAST TRAVEL: FREE', '#3aa040', !wl.busy, true, 18);
+    else if (canTravel) button(MAP_BTN.scout, 'SEND SCOUT HERE', TRIP_COL, true, false, 18);
+    body(isWaypoint(p) ? 'Found towns and beacons are waypoints.' : p.kind === 'town' || p.kind === 'beacon' ? 'Find it on foot to make it a waypoint.' : '', X + 6, 572, 12, '#5a4a3a');
   } else if (wl.pick) drawPick(X);
   else {
     button(MAP_TAB.week, 'THIS WEEK', wl.tab === 'week' ? '#d9682b' : '#6a5a4a', true, false, 15);
@@ -2136,7 +2112,304 @@ function drawMapSide() {
       body('Region milestones at 10, 25, 50 and 100% found', X + 6, 630, 11, '#5a4a3a');
     }
   }
-  if (wl.msg) A.outlinedText(g, wl.msg, 540, 664, 15, '#ffe14a', 'center', FONT, A.INK, 4);
+  if (wl.msg && !inWorld) A.outlinedText(g, wl.msg, 540, 664, 15, '#ffe14a', 'center', FONT, A.INK, 4);
+}
+
+// ---- The Ashlands in 3D (world3d.js): seen from above at an angle, walked with the stick ---------------------
+// Left thumb: the stick (it appears where you touch). Right side: drag to turn and tilt the camera, pinch to
+// zoom. Round buttons: ACT (fight, smash, fast travel, whatever is next to you), JUMP and RUN. The minimap
+// opens the map, where found towns and beacons are fast-travel waypoints. On a computer: WASD or the arrows,
+// mouse drag, wheel, Shift to run, Space to jump, F to act, V for the map, J for the journal, Q and E to turn.
+const WB = { back: { x: 16, y: 14, w: 110, h: 50 }, atlas: { x: 136, y: 14, w: 110, h: 50 }, journal: { x: 256, y: 14, w: 150, h: 50 }, close: { x: 882, y: 90, w: 48, h: 44 } };
+const ACT = { x: 1180, y: 612, r: 60 }, JUMPB = { x: 1062, y: 660, r: 38 }, RUNB = { x: 1212, y: 486, r: 38 };
+const MINI = { x: 1186, y: 172, r: 84 };
+const JOY_ZONE = { x: 0, y: 300, w: 520, h: 420 };
+const wv = { yaw: 0, pitch: 0.92, dist: 140, ptrs: new Map(), loading: false, err: '', heading: Math.PI, moving: false, panel: false,
+  region: -1, banner: null, lastStamp: null, lastPos: null, sprint: false, jy: 0, jv: 0, stRef: undefined, planRef: null, t: 0, markT: 0, o: [0, 0], hintT: 0 };
+let W3 = null; // window.AshWorld, once its land is set up
+const hitC = (c, x, y) => Math.hypot(x - c.x, y - c.y) < c.r;
+const toLocal = (x, y) => [x - wv.o[0], y - wv.o[1]];      // map metres to world metres (east, south of the north-west corner)
+const fromLocal = (x, z) => [x + wv.o[0], z + wv.o[1]];
+const llLocal = (lat, lon) => toLocal(...proj(lat, lon));
+const panelOpen = () => !!(wv.panel || wl.sel || wl.pick || wl.trip);
+function closePanel() { wv.panel = false; wl.sel = null; wl.pick = null; wl.trip = null; }
+
+function goWorld() {
+  jw.stick = [0, 0]; jw.id = null; closePanel(); wl.msg = ''; viewReset();
+  scene = 'world'; wv.hintT = performance.now() / 1000; liveRefresh(); worldLoad();
+}
+async function worldLoad() {
+  if (wv.loading) return;
+  if (W3) { if (live.on) loadMap(); return; }
+  wv.loading = true; wv.err = '';
+  try {
+    await loadMap();
+    await loadTerrain();
+    if (!wl.data || !ter.hgt) throw new Error(wl.msg || 'The world did not load');
+    if (!window.AshWorld) await import('./world3d.js');
+    const AW = window.AshWorld;
+    if (!AW || !AW.ok) throw new Error('This screen needs WebGL, which this browser has turned off');
+    const [lo0, , , la1] = wl.data.bbox; wv.o = proj(la1, lo0);
+    const M = ter.meta;
+    AW.init({ cols: M.cols, rows: M.rows, cx: M.dlon * MX, cz: M.dlat * MY, hgt: ter.hgt, cls: ter.cls, dep: ter.dep, colours: M.colours, effort: EFFORT,
+      places: wl.data.list.map(p => { const [x, z] = toLocal(p.x, p.y); return { id: p.id, kind: p.kind, hidden: !!p.hidden, name: p.name, x, z }; }),
+      roads: wl.data.roads.map((r, n) => ({ major: r.type === 'major', pts: wl.data.roadP[n].map(q => toLocal(q[0], q[1])) })) });
+    W3 = AW; fit();
+    if (!live.on && !jw.pos) { // a free look round, away from Home Assistant: from the starting town
+      const s = wl.data.byId.get(wl.data.start) || wl.data.list[0]; jw.pos = [s.x, s.y]; jw.trail = [jw.pos.slice()];
+    }
+    wv.stRef = undefined; wv.lastStamp = null;
+  } catch (e) { wv.err = e.message; }
+  wv.loading = false;
+}
+// where the scout is, in world metres
+function heroLocal() {
+  const me = scoutAt() || jw.pos; if (!me) return null;
+  return toLocal(me[0], me[1]);
+}
+// the server's picture changed: camps, the stronghold, caches, junk and the fog follow it
+function worldSync() {
+  if (!W3) return;
+  const st = wl.st;
+  if (st && st.junk) W3.setJunk(st.junk.grid_m, st.junk.smashed);
+  worldMarks();
+  // fog: walked trips, found places, and the ground under the scout
+  const r = fogM(), lines = wl.trips.map(t => t.pts.map(q => toLocal(q[0], q[1]))), discs = [];
+  if (jw.trail.length) lines.push(jw.trail.concat(jw.pos ? [jw.pos] : []).map(q => toLocal(q[0], q[1])));
+  if (st) for (const id of Object.keys(st.found)) { const p = wl.data.byId.get(+id); if (p) { const [x, z] = toLocal(p.x, p.y); discs.push([x, z, Math.max(r, st.radius_m[p.kind] || 200)]); } }
+  const me = heroLocal(); if (me) discs.push([me[0], me[1], r]);
+  W3.fogReset(lines, discs, r);
+  wv.lastStamp = me;
+}
+function worldMarks() {
+  const st = wl.st; if (!W3) return;
+  const enc = ((st && st.encounters) || []).map(e => { const [x, z] = llLocal(e.lat, e.lon); return { id: e.id, x, z }; });
+  const sh = st && st.raid && st.raid.stronghold; let s = null;
+  if (sh) { const [x, z] = llLocal(sh.lat, sh.lon); if (sh.done || W3.explored(x, z) > 0.5) s = { x, z, done: !!sh.done }; }
+  const caches = ((st && st.week && st.week.caches) || []).filter(c => c.found).map(c => { const [x, z] = llLocal(c.lat, c.lon); return { x, z }; });
+  W3.setMarks({ encounters: enc, stronghold: s, caches });
+}
+let foundMemo = { st: null, set: new Set() };
+function foundSet() {
+  if (foundMemo.st !== wl.st) foundMemo = { st: wl.st, set: new Set(wl.st ? Object.keys(wl.st.found).map(Number) : []) };
+  return foundMemo.set;
+}
+// the region you stand in: that of the nearest place, as the App reckons it
+function worldRegion(me) {
+  let best = null, bd = Infinity;
+  for (const p of wl.data.list) { const [x, z] = toLocal(p.x, p.y), d = (x - me[0]) ** 2 + (z - me[1]) ** 2; if (d < bd) { bd = d; best = p; } }
+  if (best && best.region !== wv.region) {
+    const first = wv.region < 0; wv.region = best.region;
+    const R_ = wl.data.regions[best.region];
+    if (!wv.banner || first) wv.banner = { text: R_.name.toUpperCase(), sub: `TIER ${R_.tier}`, t: performance.now() / 1000, col: R_.colour };
+  }
+}
+// what the ACT button does here: the nearest camp, the stronghold, junk, or a waypoint
+function worldTarget(me) {
+  const st = wl.st; if (!st || !live.on) return null;
+  for (const e of st.encounters || []) { const [x, z] = llLocal(e.lat, e.lon); if (Math.hypot(x - me[0], z - me[1]) < 45) return { t: 'enc', label: 'FIGHT', e, col: '#e8322b' }; }
+  const R_ = st.raid, sh = R_ && R_.stronghold;
+  if (sh) { const [x, z] = llLocal(sh.lat, sh.lon); if (Math.hypot(x - me[0], z - me[1]) < 90 && (sh.done || W3.explored(x, z) > 0.5)) return { t: 'raid', label: 'RAID', col: '#a8201a' }; }
+  if (st.junk) { const J = W3.nearJunk(me[0], me[1], st.junk.reach_m - 5); if (J) return { t: 'junk', label: 'SMASH', J, col: '#d9682b' }; }
+  for (const p of wl.data.list) {
+    if (!isWaypoint(p)) continue;
+    const [x, z] = toLocal(p.x, p.y); if (Math.hypot(x - me[0], z - me[1]) < 70) return { t: 'warp', label: 'TRAVEL', p, col: '#3aa040' };
+  }
+  return null;
+}
+function worldAct() {
+  const me = heroLocal(); if (!me || wl.busy) return;
+  const T = worldTarget(me); if (!T) { sfx.nope(); return; }
+  if (T.t === 'enc') startFight('encounter', T.e.id);
+  else if (T.t === 'raid') { if (wl.st.raid.can_fight) startFight('raid', null); else { wl.pick = { t: 'raid' }; sfx.click(); } }
+  else if (T.t === 'junk') worldSmash(T.J, me);
+  else if (T.t === 'warp') { goAtlas(); wl.msg = 'Tap a found town or beacon to fast travel there'; }
+}
+async function worldSmash(J, me) {
+  wl.busy = true;
+  try {
+    const [lat, lon] = unproj(...fromLocal(me[0], me[1]));
+    const r = await api('api/smash', { i: J.i, j: J.j, at: [lat, lon] });
+    W3.smash(J); if (wl.st.junk) wl.st.junk.smashed.push(r.key);
+    wl.msg = r.capped ? 'Smashed: that is all the Scrap Parts junk gives today' : `+${r.parts} Scrap Parts from the ${r.kind}`;
+    sfx.power(); liveRefresh();
+  } catch (e) { wl.msg = e.message; sfx.nope(); }
+  wl.busy = false;
+}
+function worldJump() { if (wv.jy === 0 && joyOn()) { wv.jv = 11; wv.jy = 0.001; } }
+
+// ---- input ----
+canvas.addEventListener('pointerdown', e => {
+  if (scene !== 'world' || !W3) return;
+  const p = toLogical(e);
+  if (hitC(JUMPB, p.x, p.y) && !panelOpen()) { worldJump(); return; }
+  if (hitC(ACT, p.x, p.y) || hitC(RUNB, p.x, p.y) || hitC(MINI, p.x, p.y) || [WB.back, WB.atlas, WB.journal].some(b => inside(b, p.x, p.y))) return;
+  if (panelOpen() && p.x > 880) return;
+  if (joyOn() && jw.id === null && inside(JOY_ZONE, p.x, p.y)) {
+    jw.id = e.pointerId; JOY.x = Math.max(70, Math.min(450, p.x)); JOY.y = Math.max(360, Math.min(660, p.y)); joyMove(p); return;
+  }
+  wv.ptrs.set(e.pointerId, p);
+});
+canvas.addEventListener('pointermove', e => {
+  if (scene !== 'world') return;
+  if (e.pointerId === jw.id) { joyMove(toLogical(e)); return; }
+  if (!wv.ptrs.has(e.pointerId)) return;
+  const p = toLogical(e), prev = wv.ptrs.get(e.pointerId);
+  if (wv.ptrs.size === 1 && mouse.moved) { wv.yaw -= (p.x - prev.x) * 0.007; wv.pitch = Math.max(0.42, Math.min(1.38, wv.pitch + (p.y - prev.y) * 0.004)); }
+  else if (wv.ptrs.size === 2) {
+    const other = [...wv.ptrs.entries()].find(([id]) => id !== e.pointerId)[1];
+    const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(p.x - other.x, p.y - other.y);
+    if (d0 > 4 && d1 > 4) wv.dist = Math.max(28, Math.min(420, wv.dist * d0 / d1));
+    mouse.moved = true;
+  }
+  wv.ptrs.set(e.pointerId, p);
+});
+const worldLift = e => {
+  if (e.pointerId === jw.id) { jw.id = null; jw.stick = [0, 0]; JOY.x = JOY_HOME.x; JOY.y = JOY_HOME.y; }
+  wv.ptrs.delete(e.pointerId);
+};
+addEventListener('pointerup', worldLift); addEventListener('pointercancel', worldLift);
+canvas.addEventListener('wheel', e => { if (scene !== 'world') return; e.preventDefault(); wv.dist = Math.max(28, Math.min(420, wv.dist * Math.exp(e.deltaY * 0.0012))); }, { passive: false });
+
+function worldUpdate() {
+  for (const m of mouse.q) if (m.t === 'up' && !m.moved) worldTap(m.x, m.y);
+  mouse.q.length = 0;
+  if (pressed('Escape')) { if (panelOpen()) closePanel(); else scene = 'title'; }
+  if (!W3) return;
+  if (pressed('KeyF') || pressed('Enter')) worldAct();
+  if (pressed('KeyV')) goAtlas();
+  if (pressed('KeyJ')) { if (panelOpen()) closePanel(); else wv.panel = true; }
+  if (pressed('Space')) worldJump();
+  if (pressed('Equal') || pressed('NumpadAdd')) wv.dist = Math.max(28, wv.dist / 1.4);
+  if (pressed('Minus') || pressed('NumpadSubtract')) wv.dist = Math.min(420, wv.dist * 1.4);
+}
+function worldTap(x, y) {
+  if (inside(WB.back, x, y)) { closePanel(); scene = 'title'; return; }
+  if (!W3) return;
+  if (inside(WB.atlas, x, y)) { goAtlas(); return; }
+  if (inside(WB.journal, x, y)) { if (panelOpen()) closePanel(); else { wv.panel = true; wl.sel = null; wl.pick = null; } sfx.click(); return; }
+  if (panelOpen()) {
+    if (inside(WB.close, x, y)) { closePanel(); sfx.click(); return; }
+    if (x > 930 && y > 80 && y < 656) { sidePanelTap(x, y); return; }
+    closePanel(); return; // a tap outside the panel closes it
+  }
+  if (hitC(ACT, x, y)) { worldAct(); return; }
+  if (hitC(RUNB, x, y)) { wv.sprint = !wv.sprint; sfx.click(); return; }
+  if (hitC(JUMPB, x, y)) return;
+  if (hitC(MINI, x, y)) { goAtlas(); return; }
+  if (inside(JOY_ZONE, x, y)) return;
+  const st = wl.st, near = (lx, lz, ly, r = 46) => { const s = W3.toScreen(lx, ly, lz); return s && Math.hypot(s[0] * W - x, s[1] * H - y) < r; };
+  // a foe camp, the stronghold, a place you can see
+  for (const e of (st && st.encounters) || []) { const [lx, lz] = llLocal(e.lat, e.lon); if (near(lx, lz, W3.yAt(lx, lz) + 10)) { wl.pick = { t: 'enc', e }; sfx.click(); return; } }
+  const me = heroLocal();
+  for (const L of W3.labels(me[0], me[1], 900)) if (Math.hypot(L.u * W - x, L.v * H - y) < 40) { wl.sel = wl.data.byId.get(L.p.id); sfx.click(); return; }
+  // open ground: plan a trip there
+  if (live.on && st && st.travel && st.travel.on) {
+    const q = W3.pick(x / W, y / H);
+    if (q) planTrip({ at: fromLocal(q[0], q[1]) });
+  }
+}
+
+// ---- drawing ----
+function drawWorld() {
+  const g = ctx, now = performance.now() / 1000, dt = Math.min(0.05, now - (wv.t || now)); wv.t = now;
+  g.clearRect(0, 0, W, H);
+  if (!W3) {
+    g.fillStyle = '#2a1e16'; g.fillRect(0, 0, W, H);
+    A.outlinedText(g, wv.err || 'Loading The Ashlands...', 640, 360, wv.err ? 20 : 30, wv.err ? '#ffb0a0' : '#fff3dc', 'center', FONT, A.INK, 5);
+    button(WB.back, 'BACK', '#6a5a4a', true, false, 20); return;
+  }
+  if (down.has('KeyQ')) wv.yaw += dt * 1.8;
+  if (down.has('KeyE')) wv.yaw -= dt * 1.8;
+  jw.sprint = wv.sprint || down.has('ShiftLeft') || down.has('ShiftRight');
+  walkTick();
+  if (wv.jy > 0) { wv.jv -= 32 * dt; wv.jy = Math.max(0, wv.jy + wv.jv * dt); if (wv.jy === 0) wv.jv = 0; }
+  if (wl.st !== wv.stRef) { wv.stRef = wl.st; worldSync(); }
+  const me = heroLocal();
+  if (!me) { A.outlinedText(g, 'Finding your scout...', 640, 360, 26, '#fff3dc', 'center', FONT, A.INK, 5); button(WB.back, 'BACK', '#6a5a4a', true, false, 20); return; }
+  // which way the scout faces, and whether it is walking
+  if (wv.lastPos) {
+    const dx = me[0] - wv.lastPos[0], dz = me[1] - wv.lastPos[1], d = Math.hypot(dx, dz);
+    if (d > 0.02 && d < 200) { const to = Math.atan2(-dx, -dz); let a = to - wv.heading; a = Math.atan2(Math.sin(a), Math.cos(a)); wv.heading += a * (1 - Math.exp(-dt * 14)); }
+    wv.moving = d / Math.max(dt, 1e-3) > 1.5 && d < 200;
+  }
+  wv.lastPos = me;
+  // the fog lifts where the scout walks (a jump across the world clears only where it lands)
+  if (!wv.lastStamp || Math.hypot(me[0] - wv.lastStamp[0], me[1] - wv.lastStamp[1]) > 10) {
+    const far = !wv.lastStamp || Math.hypot(me[0] - wv.lastStamp[0], me[1] - wv.lastStamp[1]) > 300;
+    W3.fogAdd(far ? me : wv.lastStamp, me, fogM()); wv.lastStamp = me;
+  }
+  if (now - wv.markT > 1) { wv.markT = now; worldMarks(); worldRegion(me); }
+  // the planned trip, drawn on the ground
+  const pre = wl.trip && wl.trip.pre;
+  if ((pre || null) !== wv.planRef) { wv.planRef = pre || null; W3.setPlan(pre ? pre.pts.map(q => toLocal(q[0], q[1])) : null); }
+  W3.frame({ x: me[0], z: me[1], heading: wv.heading, moving: wv.moving, sprint: jw.sprint, jump: wv.jy, yaw: wv.yaw, pitch: wv.pitch, dist: wv.dist, found: foundSet(), dt, t: now });
+  // names over places, and over foe camps
+  const labels = [];
+  for (const L of W3.labels(me[0], me[1], 900)) {
+    const p = L.p, f = foundSet().has(p.id);
+    labels.push([p.hidden ? 'HIDDEN CACHE' : p.name, L.u * W, L.v * H, p.kind === 'town' ? 17 : 14, f ? '#fff3dc' : '#d8ccb4']);
+    if (!f) labels.push(['NOT FOUND', L.u * W, L.v * H + 15, 10, '#ffe14a']);
+  }
+  for (const e of (wl.st && wl.st.encounters) || []) {
+    const [lx, lz] = llLocal(e.lat, e.lon); if (Math.hypot(lx - me[0], lz - me[1]) > 900) continue;
+    const s = W3.toScreen(lx, W3.yAt(lx, lz) + 24, lz); if (s) labels.push([foeName(e.foe).toUpperCase(), s[0] * W, s[1] * H, 14, '#ffb0a0']);
+  }
+  for (const [t, x, y, size, col] of labels) A.outlinedText(g, t, x, y, size, col, 'center', FONT, A.INK, 3);
+  // top bar
+  button(WB.back, 'BACK', '#6a5a4a', true, false, 20);
+  button(WB.atlas, 'MAP', '#3a8aa0', true, false, 20);
+  button(WB.journal, panelOpen() ? 'CLOSE' : 'JOURNAL', '#d9682b', true, false, 20);
+  if (live.on) { capsBadge(); walletBadge(); }
+  if (!panelOpen()) drawMini(me);
+  // the stick, the ground underfoot, the buttons
+  drawJoystick(g);
+  if (!panelOpen()) {
+    const T = live.on ? worldTarget(me) : null;
+    g.save(); g.globalAlpha = T ? 1 : 0.55;
+    A.inkFill(g, () => { g.beginPath(); g.arc(ACT.x, ACT.y, ACT.r, 0, 7); }, T ? T.col : '#6a5a4a', 4);
+    A.outlinedText(g, T ? T.label : 'ACT', ACT.x, ACT.y + 2, T && T.label.length > 5 ? 19 : 22, '#fff', 'center', FONT, A.INK, 4);
+    g.restore();
+    A.inkFill(g, () => { g.beginPath(); g.arc(RUNB.x, RUNB.y, RUNB.r, 0, 7); }, jw.sprint ? '#f2a020' : 'rgba(60,46,36,0.8)', 3);
+    A.outlinedText(g, 'RUN', RUNB.x, RUNB.y + 2, 16, '#fff', 'center', FONT, A.INK, 3);
+    A.inkFill(g, () => { g.beginPath(); g.arc(JUMPB.x, JUMPB.y, JUMPB.r, 0, 7); }, 'rgba(60,46,36,0.8)', 3);
+    A.outlinedText(g, 'JUMP', JUMPB.x, JUMPB.y + 2, 15, '#fff', 'center', FONT, A.INK, 3);
+    if (T && T.t === 'enc') A.outlinedText(g, foeName(T.e.foe).toUpperCase(), ACT.x - 10, ACT.y - ACT.r - 16, 13, '#ffb0a0', 'right', FONT, A.INK, 3);
+  }
+  // a big name when you enter a region or find a place
+  const B = wv.banner;
+  if (B) {
+    const a = now - B.t, al = Math.min(1, a / 0.3, (3.4 - a) / 0.6);
+    if (a > 3.4) wv.banner = null;
+    else { g.save(); g.globalAlpha = Math.max(0, al); A.outlinedText(g, B.text, 640, 176, 40, '#fff3dc', 'center', FONT, A.INK, 7); A.outlinedText(g, B.sub, 640, 214, 16, B.col || '#ffe14a', 'center', FONT, A.INK, 4); g.restore(); }
+  }
+  if (wl.msg) A.outlinedText(g, wl.msg, 640, 104, 17, '#ffe14a', 'center', FONT, A.INK, 4);
+  if (!live.on) A.outlinedText(g, 'A free look round: with the Home Assistant App, your real runs pay for every step', 640, 702, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  else if (now - wv.hintT < 9) A.outlinedText(g, 'Stick to walk · drag to look · pinch to zoom · tap the ground to send your scout · minimap for the map', 640, 702, 13, '#fff3dc', 'center', FONT, A.INK, 3);
+  if (panelOpen()) drawMapSide(true);
+}
+// the minimap: turns with the camera, the fog over it, camps and finds, the scout in the middle
+function drawMini(me) {
+  const g = ctx, M = MINI, K = M.r / 1400, Mt = ter.meta, cx = Mt.dlon * MX, cz = Mt.dlat * MY;
+  g.save(); g.beginPath(); g.arc(M.x, M.y, M.r, 0, 7); g.clip();
+  g.fillStyle = Mt.colours[0]; g.fillRect(M.x - M.r, M.y - M.r, M.r * 2, M.r * 2);
+  g.translate(M.x, M.y); g.rotate(wv.yaw);
+  const x0 = -me[0] * K, y0 = -me[1] * K, ww = Mt.cols * cx * K, hh = Mt.rows * cz * K;
+  g.imageSmoothingEnabled = true; g.drawImage(ter.ov, x0, y0, ww, hh); g.drawImage(W3.fogCanvas(), x0, y0, ww, hh);
+  const dot = (x, z, r, col) => { A.inkFill(g, () => { g.beginPath(); g.arc((x - me[0]) * K, (z - me[1]) * K, r, 0, 7); }, col, 1.5); };
+  const st = wl.st;
+  if (st) for (const id of Object.keys(st.found)) { const p = wl.data.byId.get(+id); if (p) { const [x, z] = toLocal(p.x, p.y); dot(x, z, p.kind === 'town' ? 4 : 2.5, KIND_COL[p.kind]); } }
+  for (const e of (st && st.encounters) || []) { const [x, z] = llLocal(e.lat, e.lon); dot(x, z, 4, '#e8322b'); }
+  const pre = wl.trip && wl.trip.pre;
+  if (pre) { g.beginPath(); pre.pts.forEach((q, i) => { const [x, z] = toLocal(q[0], q[1]); const sx = (x - me[0]) * K, sy = (z - me[1]) * K; i ? g.lineTo(sx, sy) : g.moveTo(sx, sy); }); g.strokeStyle = '#ffe14a'; g.lineWidth = 2; g.stroke(); }
+  g.restore();
+  g.save(); g.lineWidth = 4; g.strokeStyle = A.INK; g.beginPath(); g.arc(M.x, M.y, M.r, 0, 7); g.stroke(); g.restore();
+  // the scout's arrow, and north
+  const h = wv.heading, wx = -Math.sin(h), wz = -Math.cos(h), sx = wx * Math.cos(wv.yaw) - wz * Math.sin(wv.yaw), sy = wx * Math.sin(wv.yaw) + wz * Math.cos(wv.yaw), a = Math.atan2(sy, sx);
+  A.inkFill(g, () => { g.beginPath(); g.moveTo(M.x + Math.cos(a) * 10, M.y + Math.sin(a) * 10); g.lineTo(M.x + Math.cos(a + 2.4) * 7, M.y + Math.sin(a + 2.4) * 7); g.lineTo(M.x + Math.cos(a - 2.4) * 7, M.y + Math.sin(a - 2.4) * 7); g.closePath(); }, TRIP_COL, 2);
+  const nx = Math.sin(wv.yaw), ny = -Math.cos(wv.yaw);
+  A.outlinedText(g, 'N', M.x + nx * (M.r - 11), M.y + ny * (M.r - 11) + 1, 14, '#fff3dc', 'center', FONT, A.INK, 3);
+  A.outlinedText(g, 'MAP', M.x, M.y + M.r + 12, 12, '#fff3dc', 'center', FONT, A.INK, 3);
 }
 
 // ---- Card stature gallery: every finish and mastery mark on one card ----------------------------
@@ -2318,11 +2591,15 @@ const scenes = {
     },
     draw() { drawShop(); },
   },
+  world: {
+    update() { worldUpdate(); },
+    draw() { drawWorld(); },
+  },
   map: {
     update() {
       for (const m of mouse.q) if (m.t === 'up' && !m.moved) mapTap(m.x, m.y);
       mouse.q.length = 0;
-      if (pressed('Escape')) scene = 'title';
+      if (pressed('Escape')) goWorld();
       if (pressed('Equal') || pressed('NumpadAdd')) mapZoom(1.6);
       if (pressed('Minus') || pressed('NumpadSubtract')) mapZoom(1 / 1.6);
     },
@@ -2473,6 +2750,7 @@ function tick() {
   drawFrame();
 }
 function drawFrame() {
+  if (window.AshWorld && AshWorld.ok) AshWorld.show(scene === 'world' && !!W3);
   ctx.save(); if (view.z > 1) { ctx.scale(view.z, view.z); ctx.translate(-view.x, -view.y); } scenes[scene].draw(); ctx.restore();
   if (view.z > 1) {
     A.inkFill(ctx, () => { ctx.beginPath(); ctx.roundRect(VIEW_RESET.x, VIEW_RESET.y, VIEW_RESET.w, VIEW_RESET.h, 10); }, 'rgba(106,90,74,0.92)', 3);

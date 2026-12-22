@@ -44,78 +44,82 @@ Ledger items whose `items` list holds these are claimed once, the first time the
 A Stim sits in your kit until you press USE; it then lasts one duel (Endurance with Long Haul: three).
 What each Stim does in a duel is this App's own choice: the plan names the Stims but not their effects.
 
-## The wasteland map
+## The Ashlands
 
-The **MAP** button opens Norfolk and Suffolk under fog. Your runs clear it.
+The **MAP** button opens **The Ashlands**: a made-up world of about 12 by 12 km, made for Ashfall, that you
+explore in 3D, seen from above at an angle. Snow peaks, canyons, deep forest, meres and fen, a stormy coast, a
+rusting port, rivers with plank bridges, ten regions, 121 towns, villages and landmarks. Your real runs fill a
+**km wallet**, and the wallet pays for every step your hooded **scout** takes there: 1 km in the world costs
+1 km of real running. Everything you find there pays through the ledger as before.
 
-- **Routes** come from your Strava sensor (`activity_entity`, for example `sensor.training_recent_activity`
-  from the Strava integration), which carries each activity's route as a `polyline` attribute. The App checks
-  the sensor at most once a minute while you play. The first time, it also reads the last 30 days of that
-  sensor's history (as much as the recorder kept). Runs, trail runs, walks and hikes count (`map_sports`);
-  indoor activities have no route and are skipped.
-- **Places** are 2,238 villages, towns and landmarks from GeoNames. A place is found when a route passes
-  within its ring: 250 m of a village's centre, 400 m of a town or airfield, 300 m of wild ground, 120 m
-  of other landmarks. (The plan says 50 m; GeoNames points are often 50 to 100 m off, so the rings are wider.)
-- **Finds pay through the ledger**, one item per run: a village 5 caps and 5 Scrap Parts, a town 15 caps, a
-  landmark 25 caps and a random card (60% Salvage, 30% Rare, 9% Relic, 1% Legendary). About one place in 12
-  is a hidden **?**: 25 caps and a card of the rarity it holds. The App also sets
-  `input_number.ashfall_places_discovered`.
-- **Claim button**: a route that passed up to 200 m outside a place's ring can be claimed. With
-  `tracker_entity` set (your phone's `device_tracker`), you can also claim a place while standing at it.
-- **Regions**: ten regions with fixed difficulty tiers 1 to 4.
-- Scout's Eye clears fog 10% wider; Pathfinder adds 25 caps to every landmark find.
-
-### The km wallet and the open world
-
-Every kilometre of a run the App reads goes into your **km wallet** (the blue badge on the map). Spend it to
-walk your **scout** (the hooded pin) anywhere across Norfolk and Suffolk: roads or no roads, over fields, through
-woods, across heath and marsh.
-
-- **Walk it yourself**: the stick at the bottom left of the map (WASD or the arrow keys on a computer). The
-  scout walks where you push it, the fog lifts behind it at once, and the ground under its feet shows above the
-  stick. Every few seconds, and when you let go, the App checks the path and pays what it passed. One stretch
-  of walking makes one trail.
-- **Or tap open ground** (or pick a place you can see and press **SEND SCOUT HERE**). The App works out the
-  easiest way there across country, round the sea and the wide Broads, and shows it with what it costs.
-  **GO** spends that and the scout walks it. A tap in open water walks to the nearest dry land within 600 m.
-- **The land is real**: the sea and deep water (lakes and Broads wider than about 150 m) block the way.
-  Everything else costs wallet km for each km walked:
+- **Walk**: put your left thumb anywhere at the bottom left and a stick appears under it. Up on the stick is away
+  from the camera. **RUN** (or Shift) toggles a faster pace at the same cost per km; **JUMP** (or Space) hops.
+  The fog lifts behind you at once; every few seconds, and when you let go, the App checks the path and pays
+  what it passed. One stretch of walking makes one trail.
+- **Look**: drag anywhere on the right to turn and tilt the camera, pinch (or the wheel, or + and -) to zoom
+  from a few streets to a few kilometres. Q and E turn it on a computer.
+- **ACT**: the big round button does whatever is next to you: **FIGHT** a foe camp, **RAID** the stronghold,
+  **SMASH** junk, or **TRAVEL** from a waypoint. F or Enter on a computer.
+- **Tap the ground** to send your scout there: the App works out the easiest way across country, round water
+  and cliffs, shows the line on the ground and what it costs; **GO** spends that and the scout walks it.
+- **Minimap** (top right): turns with the camera, shows the fog, your finds and foe camps. Tap it, or **MAP**,
+  for the full map.
+- **The map** is the parchment view of the whole world, with the paths between settlements. It also shows the
+  week's raid, bounty and caches. Tap a place to see it; tap open ground to send your scout.
+- **Fast travel**: every town and beacon you have found on foot is a waypoint. Tap one on the map and press
+  **FAST TRAVEL: FREE**, or press ACT (TRAVEL) while standing at one. It costs no km and clears no fog on the way.
+- **Junk**: crates, barrels, wrecks, old pylons and carts lie all over the world. Stand next to one and press
+  SMASH: 1 to 4 Scrap Parts (one more with Scrapper), up to 40 a day. Each piece comes back the next week.
+- **The JOURNAL** opens the side panel: this week (raid, bounty, caches, encounters, your last run) and the
+  regions with their bosses.
+- **The ground** costs wallet km for each km walked, and slows the scout the same way. The sea, deep water and
+  cliffs block the way; paths are quickest.
 
   | Ground | Cost per km |
   |---|---|
-  | Open ground (fields, grass) | 1.0 |
+  | Path | 0.9 |
+  | Grass | 1.0 |
   | Ruins (towns and villages) | 1.15 |
-  | Heath and scrub | 1.2 |
-  | Woods | 1.4 |
-  | Marsh and fen | 1.7 |
-  | Shallows (rivers, ponds, narrow water) | 2.0 |
+  | Heath | 1.2 |
+  | Sand | 1.3 |
+  | Forest | 1.4 |
+  | Marsh | 1.7 |
+  | Rock | 1.8 |
+  | Shallows | 2.0 |
+  | Snow | 2.2 |
 
-  The scout also walks slower in rough ground. The old roads are still drawn, faintly, as ruins to steer by.
-- **The camera stays on your scout**: centred on it, zooming around it, dead centre while it walks. Drag to look
-  around (a swipe glides on); **ME** (it glows when you have wandered off) comes back to the scout.
-- **Same rewards as running there**: places within their ring are found and paid through the ledger, caches
-  within 150 m are dug up, and the stronghold within 1 km is stormed. Walking clears fog too.
-- **Real runs only**: back-road and new-ground caps, landmark salvage and encounters still come only from runs
-  you did for real. A walk doesn't count as new ground, so running it later still pays.
+- **Places**: a place is found when your scout passes within its ring: 250 m of a village's centre, 400 m of
+  a town or airstrip, 300 m of wild ground, 120 m of other landmarks. A village pays 5 caps and 5 Scrap Parts,
+  a town 15 caps, a landmark 25 caps and a random card (60% Salvage, 30% Rare, 9% Relic, 1% Legendary). About
+  one place in six is a hidden cache: 25 caps and a card of the rarity it holds, and it shows itself only once
+  found. The App also sets `input_number.ashfall_places_discovered`.
+- **The fog stays fog**: unexplored ground is greyed out, and nothing in it shows: no buildings, caches or
+  stronghold until your scout has walked near. Only foe camps (red banners) show through it.
+- **Real runs**: each kilometre of a run the App reads goes into the wallet. Back-road and new-ground caps and
+  landmark salvage still come from the run itself, scored on the real roads you ran (see below), and each run
+  sets foes camping in The Ashlands a short walk from your scout.
 - **Top-up**: the App's `bonus_km` setting (Settings, Apps, Ashfall, Configuration) adds that many km to the
   wallet on top of your runs, for testing or a treat. Set it back to 0 to take what's left of it away.
-- Your scout starts at the middle of your runs and stays where it last stopped. Runs you had before the wallet
-  existed count. One tap walk is at most 60 km; one joystick batch at most 25 km.
-- **The fog stays fog**: under it you see the old roads and nothing else. No places, hidden "?" marks, cache
-  circles or stronghold show until a run or a walk clears that ground.
+- Your scout starts in Copperstead, in Cinder Hollow, and stays where it last stopped. One tap walk is at most
+  60 km; one walking batch at most 25 km.
+- Scout's Eye clears fog 10% wider; Pathfinder adds 25 caps to every landmark find.
+- **Moving in**: the first start of 0.9.0 refunds the km your scout walked on the old Norfolk and Suffolk map,
+  starts region milestones afresh, sends open encounters on their way and places this week's caches, bounty
+  and stronghold in The Ashlands. Caps, cards, beaten bosses and recruits all stay.
+- Without WebGL the 3D view can't open; the game says so.
 
-Map data, all via Overture Maps: land cover from ESA WorldCover, water and roads from OpenStreetMap
-contributors (ODbL). `tools/fetch_overture.py` downloads a layer; `tools/build_terrain.py` builds
-`www/terrain.png` (the land the screen draws), `www/terrain.bin.gz` (the same grid for the App) and
-`www/terrain.json`; `tools/build_roads.py` builds the road drawing tiles in `www/roads/`.
+`tools/build_world.py` makes the world from a fixed seed: `www/world.png` (each cell's height, ground and
+water, for the screen), `www/terrain.bin.gz` and `www/terrain.json` (the same ground for the App) and
+`www/map.json` (regions, places and paths). `www/real.json` keeps the real major roads (Natural Earth, public
+domain), used only to score real runs.
 
 ### Off the main roads
 
 The map pays for going somewhere new, never for going further. Every reward below is capped per run or per
 week, so extra distance past the cap earns nothing.
 
-- **Back roads**: route more than 300 m from a major road (the A roads and motorways on the map) pays 2 caps
-  a km, up to 15 a run.
+- **Back roads**: a real run more than 300 m from a major road (the A roads and motorways) pays 2 caps a km,
+  up to 15 a run.
 - **New ground**: route through ground no run has covered before (cells about 280 m across) pays 3 caps a km,
   up to 15 a run. Repeat a loop and it pays nothing here.
 - **Salvage**: passing a landmark you found in an earlier week pays 5 caps, up to 3 landmarks a run.
@@ -126,9 +130,8 @@ week, so extra distance past the cap earns nothing.
 
 Each week (Monday to Sunday) brings:
 
-- **Treasure caches**: three caches buried at quiet places 2 to 12 km from the middle of your runs, at least
-  500 m from a major road. They stay hidden under the fog: nothing marks them. Run (or send your scout) within
-  150 m of one to dig it up: 30 caps and a card (60% Rare, 30% Relic, 5% Legendary). Unfound caches go at the
+- **Treasure caches**: three caches buried at quiet places 2 to 12 km from Copperstead, away from the paths.
+  They stay hidden under the fog: nothing marks them. Walk your scout within 150 m of one to dig it up: 30 caps and a card (60% Rare, 30% Relic, 5% Legendary). Unfound caches go at the
   week's end.
 - **A bounty**: one of cover 10 km of back roads, run 8 km of new ground, find 3 new places, or pass through a
   named village 3 to 10 km away. 60 to 75 caps.
@@ -137,16 +140,17 @@ Each week (Monday to Sunday) brings:
   hits a day. Game items (finds, duels, chests) and bonus items (badges, station tiers) don't count, and an
   extra session pays nothing more than the plan's. Training alone can't take it below 10 HP: the last blow
   must land in a **raid duel** (one a day), where the boss brings up to 40 of its HP and keeps any damage
-  you deal. It gets harder at two thirds and one third HP (Armour, then a minion and Iron Will). A run within
-  1 km of its **stronghold** (a ruin 3 to 15 km away) pays 50 caps and deals 25 damage. The chest: 200 caps on
+  you deal. It gets harder at two thirds and one third HP (Armour, then a minion and Iron Will). Walking your
+  scout within 1 km of its **stronghold** (a ruin 3 to 15 km away, behind spikes and red banners) pays 50 caps
+  and deals 25 damage. The chest: 200 caps on
   a Monday, 20 fewer each day after (at least 80), and a Legendary card.
 - **Race-day raid**: set `race_day` to a date and name (`2027-01-21 HYROX Manchester Pro`). That week's boss
   is The Gauntlet with 300 HP, and the race's event item in the ledger beats it outright.
 
 ### Encounters and region bosses
 
-- **Encounters**: each run read within 3 days brings an encounter, waiting at its most remote point (a second
-  one halfway along a run with 3 km or more of back roads). Tap the red mark to fight it: a duel against a
+- **Encounters**: each run read within 3 days brings a foe camp to The Ashlands, 0.5 to 2.5 km from your
+  scout (a second one after a run with 3 km or more of back roads). Walk up to its red banner and press FIGHT: a duel against a
   regional foe, harder in higher tiers. A win pays 20 to 35 caps, plus a card when at least 40% of the run was
   on back roads. Encounters wait 3 days; at most 3 at once.
 - **Renown**: each region counts 1 for every place found, 2 for every encounter won and 3 for every cache.
@@ -192,8 +196,7 @@ Each week (Monday to Sunday) brings:
 - Fights use your chosen leader and saved deck, your perks and Stims, and count toward card mastery. They don't
   pay the daily duel caps. Starting a boss or raid fight uses that day's try, even if you leave it.
 
-Map data: places from [GeoNames](https://www.geonames.org/) (CC BY 4.0); land and roads from
-[Natural Earth](https://www.naturalearthdata.com/) (public domain). `tools/build_map.py` rebuilds `map.json`.
+The Ashlands is an original world made for Ashfall. Real major roads for scoring runs: [Natural Earth](https://www.naturalearthdata.com/) (public domain).
 
 ## Zoom
 

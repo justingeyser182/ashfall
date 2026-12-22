@@ -8,7 +8,7 @@ Open `ashfall/www/index.html` in a browser. Opened this way, every card is unloc
 
 ## Home Assistant App
 
-The `ashfall/` folder is a Home Assistant App (formerly called an add-on) with an **Ashfall** sidebar panel. It reads your caps from `todo.ashfall_ledger` and sells Scrap Crates, Rare Caches and Hoards. It keeps your card collection, saved decks and card mastery, and adds +20 caps to the ledger for your first duel win each day. The Kit screen spends your Endurance, Strength and Recovery points on a skill tree, and turns gym-drop Stims into one-duel boosts. The Map screen shows Norfolk and Suffolk under fog: your Strava runs clear it and find places that pay caps and cards, and every real km goes into a wallet you spend to walk your scout anywhere across the real land (woods, heath, marsh and the Broads, by joystick or by tapping a spot) to claim places further afield. Back roads and new ground pay more than the same old loop, and each week brings treasure caches, a bounty and a raid boss your planned sessions wear down; encounters and region bosses are fought as duels, and beaten bosses join your leaders, each one of a kind with its own 3D model, deck and trait. The title screen's Today board lists what's waiting. See `ashfall/DOCS.md` for details.
+The `ashfall/` folder is a Home Assistant App (formerly called an add-on) with an **Ashfall** sidebar panel. It reads your caps from `todo.ashfall_ledger` and sells Scrap Crates, Rare Caches and Hoards. It keeps your card collection, saved decks and card mastery, and adds +20 caps to the ledger for your first duel win each day. The Kit screen spends your Endurance, Strength and Recovery points on a skill tree, and turns gym-drop Stims into one-duel boosts. The Map button opens The Ashlands, an original 3D world of peaks, forests, meres, coast and ruined towns, seen from above at an angle: every real km you run goes into a wallet that pays for each step your scout takes there, with a thumbstick, camera drag, round action buttons, a minimap and fast travel between the towns and beacons you have found. Places found there pay caps and cards, junk smashes for Scrap Parts, and real runs on back roads and new ground pay more than the same old loop. Each week brings treasure caches, a bounty and a raid boss your planned sessions wear down; foe camps and region bosses are fought as duels, and beaten bosses join your leaders, each one of a kind with its own 3D model, deck and trait. The title screen's Today board lists what's waiting. See `ashfall/DOCS.md` for details.
 
 **Install:** Settings → Apps → App store → ⋮ → Repositories, then add this repository's URL. Home Assistant can only download a **public** repository. Or copy the `ashfall/` folder into the `addons` share (Samba or SSH app) and install it from **Local apps**.
 
@@ -37,9 +37,9 @@ Then open http://127.0.0.1:8099.
 | `ashfall/www/art.js` | Procedural comic-style art for figures and cards |
 | `ashfall/www/index.html` | Screens, input, animation and sound |
 | `ashfall/wasteland.py` | Map logic: Strava polylines, places along a route, back roads and new ground, caches, bounties, encounters, bosses and raids |
-| `ashfall/www/map.json` | Map data built by `tools/build_map.py` from GeoNames and Natural Earth |
-| `ashfall/www/terrain.*` | The open world's land grid (land cover and water via Overture Maps), from `tools/fetch_overture.py` and `tools/build_terrain.py` |
-| `ashfall/www/roads/` | Real roads (OpenStreetMap via Overture Maps), drawn as ruins, from `tools/fetch_overture.py` and `tools/build_roads.py` |
+| `ashfall/www/world3d.js` | The Ashlands in 3D (three.js): land, water, trees, towns, camps, junk and the scout |
+| `ashfall/www/world.png`, `terrain.*`, `map.json` | The Ashlands: height, ground and water per cell, the App's ground grid, and regions, places and paths, all from `tools/build_world.py` |
+| `ashfall/www/real.json` | Real major roads (Natural Earth), only for scoring real runs |
 | `ashfall/server.py` | App server: ledger reads, save DB (SQLite), packs with the pity timer, gym drops, skill tree, Stims, decks, mastery, duel caps |
 | `brief.md` | The design brief this build follows |
 | `evidence/` | Screenshots and the prototype checklist |
