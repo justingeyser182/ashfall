@@ -489,6 +489,142 @@ for i, j in edges:
     roads.append({'type': 'major' if big else 'path', 'line': [[lo, la] for la, lo in keep]})
 print(len(roads), 'paths')
 
+
+# ---- more places (added in 0.9.2) ----------------------------------------------------------------------------
+# Everything above is left exactly as it was, so places already found keep their ids and spots. This phase adds
+# a second town to each region, more villages, and mills, mines and wrecks, each joined to the paths.
+print('second wave')
+n_old = len(places)
+MORE_VILLAGES = [5, 5, 4, 5, 4, 4, 4, 4, 3, 5]
+MORE_LANDMARKS = {
+    'ash': ['mine', 'mill'], 'meadow': ['mill', 'mill'], 'mere': ['mill', 'wreck'], 'downs': ['mill', 'mine'],
+    'coast': ['wreck', 'wreck'], 'canyon': ['mine', 'mine'], 'forest': ['mill', 'mine'], 'fen': ['mill', 'wreck'],
+    'peaks': ['mine', 'mine'], 'port': ['wreck', 'wreck'],
+}
+_name0 = name
+
+
+def name(kind):  # the new kinds' names; the rest as before
+    if kind not in ('mill', 'mine', 'wreck'):
+        return _name0(kind)
+    for _ in range(200):
+        if kind == 'mill':
+            n = R.choice([f'{R.choice(FIRST)} Mill', f'The {R.choice(ADJ)} Mill', f'{R.choice(FIRST)}wheel Mill'])
+        elif kind == 'mine':
+            n = R.choice([f'{R.choice(FIRST)} Pit', f'{R.choice(FIRST)} Deep Mine', f'The {R.choice(ADJ)} Shaft'])
+        else:
+            n = R.choice([f'Wreck of the {R.choice(FIRST)} {R.choice(["Maid", "Queen", "Gull", "Star", "Lady", "Rose"])}',
+                          f'The {R.choice(ADJ)} Hull'])
+        if n not in used:
+            used.add(n)
+            return n
+    raise RuntimeError('out of names')
+
+
+def near_coast(r, c, rad=6):
+    win = cls[max(0, r - rad):r + rad + 1, max(0, c - rad):c + rad + 1]
+    return bool(((win == SEA) | (win == DEEP) | (win == SHALLOWS)).any())
+
+
+for i, (rname, cx, cy, tier, col, boss, th) in enumerate(REGIONS):
+    mine = np.argwhere(region == i)
+    order = rng.permutation(len(mine))
+    t0 = places[[p[2] == 'town' and p[5] == i for p in places].index(True)]
+    tr, tc = int((NORTH - t0[3]) / DLAT), int((t0[4] - WEST) / DLON)
+    # the second town: the roomiest buildable spot in the region, well away from its first town
+    best, room = None, 0
+    for r, c in mine[::7]:
+        if math.hypot(r - tr, c - tc) * CELL < 1800 or not buildable(r, c, 0.22, 8):
+            continue
+        d = min(math.hypot(r - a, c - b) for a, b in spots) * CELL
+        if d > room:
+            best, room = (r, c), d
+    if best and room > 600:
+        put('town', best[0], best[1], i)
+    kinds = ['village'] * MORE_VILLAGES[i] + MORE_LANDMARKS[th]
+    k, tries = 0, 0
+    for j in order:
+        if k >= len(kinds):
+            break
+        r, c = mine[j]
+        kind = kinds[k]
+        tries += 1
+        if kind == 'town':
+            ok = (buildable(r, c, 0.2, 12) and spaced(r, c, 900) and math.hypot(r - tr, c - tc) * CELL > 2200)
+            if not ok and tries > 4000:   # no room for a second town here
+                k += 1
+            if not ok:
+                continue
+        elif kind == 'wreck':  # wrecks lie on a shore
+            ok = cls[r, c] not in (SEA, DEEP, SHALLOWS, CLIFF) and h[r, c] > 0.3 and near_coast(r, c) and spaced(r, c, 450)
+            if not ok and tries > 6000:
+                kinds[k] = 'mill'
+            if not ok:
+                continue
+        elif kind == 'mine':   # mines go into rising ground
+            ok = buildable(r, c, 0.45, 3) and slope[r, c] > 0.05 and spaced(r, c, 450)
+            if not ok and tries > 6000:
+                kinds[k] = 'mill'
+            if not ok:
+                continue
+        else:
+            ok = buildable(r, c, 0.3 if kind != 'village' else 0.2, 6 if kind == 'village' else 3) and spaced(r, c, 600 if kind == 'village' else 450)
+            if not ok:
+                continue
+        hidden = ''
+        if kind != 'town' and R.random() < 0.16:
+            x, acc = R.random() * 100, 0
+            for rar, w in HIDDEN:
+                acc += w
+                if x < acc:
+                    hidden = rar
+                    break
+        put(kind, r, c, i, hidden)
+        k += 1
+added = places[n_old:]
+print(len(added), 'more places:', {kk: sum(1 for p in added if p[2] == kk) for kk in ('town', 'village', 'mill', 'mine', 'wreck')})
+for p in added:
+    r, c = int((NORTH - p[3]) / DLAT), int((p[4] - WEST) / DLON)
+    rad = {'town': 13, 'village': 5}.get(p[2], 2)
+    for dr in range(-rad, rad + 1):
+        for dc in range(-rad, rad + 1):
+            rr, cc = r + dr, c + dc
+            if 0 <= rr < N and 0 <= cc < N and math.hypot(dr, dc) <= rad and cls[rr, cc] not in (SEA, DEEP, CLIFF, SHALLOWS, PATH):
+                cls[rr, cc] = RUINS
+
+
+def tread(a_rc, b_rc, major):
+    pth = astar(a_rc, b_rc)
+    if not pth:
+        return
+    line = []
+    for (r, c) in pth:
+        fr, fc = r * C2 + C2 // 2, c * C2 + C2 // 2
+        for dr in (-1, 0):
+            for dc in (-1, 0):
+                rr, cc2 = fr + dr, fc + dc
+                if cls[rr, cc2] not in (SEA, CLIFF):
+                    cls[rr, cc2] = PATH
+        line.append(to_ll(fr, fc))
+    keep = [line[0]] + line[1:-1:3] + [line[-1]]
+    roads.append({'type': 'major' if major else 'path', 'line': [[lo, la] for la, lo in keep]})
+
+
+joined = [p for p in places[:n_old] if p[2] in ('town', 'village')]
+rc = lambda p: (int((NORTH - p[3]) / DLAT) // C2, int((p[4] - WEST) / DLON) // C2)
+for p in added:  # each new place walks a path to the nearest settlement already on the network
+    if p[2] not in ('town', 'village'):
+        continue
+    a = rc(p)
+    q = min(joined, key=lambda o: math.hypot(rc(o)[0] - a[0], rc(o)[1] - a[1]))
+    tread(a, rc(q), False)
+    if p[2] == 'town':  # and a road to the nearest old town
+        t = min((o for o in joined if o[2] == 'town'), key=lambda o: math.hypot(rc(o)[0] - a[0], rc(o)[1] - a[1]))
+        if t is not q:
+            tread(a, rc(t), True)
+    joined.append(p)
+print(len(places), 'places,', len(roads), 'paths in all')
+
 # ---- write -----------------------------------------------------------------------------------------------
 print('writing')
 regions = [{'name': r[0], 'lat': to_ll(*cell_of(r[1], r[2]))[0], 'lon': to_ll(*cell_of(r[1], r[2]))[1], 'tier': r[3],

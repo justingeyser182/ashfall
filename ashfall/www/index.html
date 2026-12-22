@@ -1336,9 +1336,9 @@ const MAP_VIEW = { x: 16, y: 84, w: 904, h: 560 };
 const MAP_BTN = { back: { x: 16, y: 656, w: 130, h: 52 }, zin: { x: 862, y: 96, w: 46, h: 46 }, zout: { x: 862, y: 148, w: 46, h: 46 },
   fit: { x: 806, y: 96, w: 50, h: 46 }, claim: { x: 960, y: 590, w: 296, h: 54 }, scout: { x: 960, y: 528, w: 296, h: 50 },
   me: { x: 750, y: 96, w: 50, h: 46 } };
-const KIND_LABEL = { village: 'Village', town: 'Town', fort: 'Ruin', rail: 'Rail halt', air: 'Airstrip', beacon: 'Beacon', wild: 'Wild ground', spot: 'Landmark' };
-const KIND_COL = { village: '#efe3c6', town: '#fff3dc', fort: '#d9682b', rail: '#9aa0a2', air: '#7fd0ff', beacon: '#ffe14a', wild: '#8fe33a', spot: '#e86ad9' };
-const LANDMARK = new Set(['fort', 'rail', 'air', 'beacon', 'wild', 'spot']);
+const KIND_LABEL = { village: 'Village', town: 'Town', fort: 'Ruin', rail: 'Rail halt', air: 'Airstrip', beacon: 'Beacon', wild: 'Wild ground', spot: 'Landmark', mill: 'Mill', mine: 'Mine', wreck: 'Shipwreck' };
+const KIND_COL = { village: '#efe3c6', town: '#fff3dc', fort: '#d9682b', rail: '#9aa0a2', air: '#7fd0ff', beacon: '#ffe14a', wild: '#8fe33a', spot: '#e86ad9', mill: '#f0c890', mine: '#b0a090', wreck: '#6ab0b8' };
+const LANDMARK = new Set(['fort', 'rail', 'air', 'beacon', 'wild', 'spot', 'mill', 'mine', 'wreck']);
 const wl = { data: null, st: null, view: null, sel: null, pick: null, trip: null, anim: null, follow: true, zs: null, fling: null, camT: 0, tab: 'week', msg: '', busy: false, routes: [], trips: [], regionImg: null, fog: null, loading: false };
 const MAP_TAB = { week: { x: 944, y: 92, w: 154, h: 34 }, regions: { x: 1106, y: 92, w: 154, h: 34 } };
 const regionRow = i => ({ x: 944, y: 146 + i * 30 - 14, w: 320, h: 28 });
@@ -1878,11 +1878,14 @@ async function planTrip(T) {
   wl.trip = { ...T, pre: null, err: '' }; wl.sel = null; wl.pick = null; wl.msg = '';
   if (!live.on) { wl.trip.err = 'Travel needs the Home Assistant App'; return; }
   const mine = wl.trip;
+  if (T.at && W3 && W3.push) T.at = fromLocal(...W3.push(...toLocal(...T.at), 1.6)); // a tap on a house means its doorstep
   try {
     const body = T.place ? { place: T.place.id } : (() => { const [lat, lon] = unproj(...T.at); return { lat, lon }; })();
     const r = await api('api/travel/preview', body);
     if (wl.trip !== mine) return;
-    mine.pre = { ...r, pts: decodePoly(r.poly) }; mine.body = body;
+    let pts = decodePoly(r.poly);
+    if (W3 && W3.detour) pts = W3.detour(pts.map(q => toLocal(q[0], q[1]))).map(q => fromLocal(q[0], q[1])); // round the buildings
+    mine.pre = { ...r, pts }; mine.body = body;
     // back to the scout, zoomed out just enough that the whole way fits around it
     const [mx, my] = proj(...wl.st.scout);
     let fx = 1, fy = 1;

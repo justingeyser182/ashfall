@@ -10,13 +10,13 @@ import os
 # How close a route must pass to a place, in metres. GeoNames puts a village at its centre point, so a
 # run through the village counts; landmarks get a tighter ring. The plan's 50 m is too tight for these
 # points, which are often 50 to 100 m off the building.
-RADIUS_M = {'village': 250, 'town': 400, 'fort': 120, 'rail': 120, 'air': 400, 'beacon': 120, 'wild': 300, 'spot': 120}
+RADIUS_M = {'village': 250, 'town': 400, 'fort': 120, 'rail': 120, 'air': 400, 'beacon': 120, 'wild': 300, 'spot': 120, 'mill': 150, 'mine': 150, 'wreck': 200}
 NEAR_MISS_M = 200      # a route this much further out can still be claimed with the claim button
 PHONE_SLACK_M = 75     # claim by phone: place radius + max(this, the phone's own GPS accuracy)
 FOG_RADIUS_M = 350     # fog clears this far either side of a route
 SCOUTS_EYE = 1.10      # Scout's Eye: fog clears 10% wider
 
-LANDMARK_KINDS = ('fort', 'rail', 'air', 'beacon', 'wild', 'spot')  # Explorer-stamp places
+LANDMARK_KINDS = ('fort', 'rail', 'air', 'beacon', 'wild', 'spot', 'mill', 'mine', 'wreck')  # Explorer-stamp places
 CAPS = {'village': 5, 'town': 15, 'landmark': 25, 'hidden': 25}
 PATHFINDER_CAPS = 25    # Pathfinder: Explorer-stamp places pay +25 caps on first visit
 VILLAGE_PARTS = 5       # Scrap Parts for each village or town

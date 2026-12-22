@@ -48,7 +48,10 @@ What each Stim does in a duel is this App's own choice: the plan names the Stims
 
 The **MAP** button opens **The Ashlands**: a made-up world of about 12 by 12 km, made for Ashfall, that you
 explore in 3D, seen from above at an angle. Snow peaks, canyons, deep forest, meres and fen, a stormy coast, a
-rusting port, rivers with plank bridges, ten regions, 121 towns, villages and landmarks. Your real runs fill a
+rusting port, rivers with plank bridges, ten regions and 183 places: 18 towns, 105 villages and 60 landmarks (ruined forts, beacons,
+stone circles, statues, air wrecks, rail halts, windmills, mines and shipwrecks). Between them lie about 900 bits
+of scenery: farms with fenced fields, ruins, woodland cabins, camps, standing stones, beached boats, stilt huts
+and cairns. Your real runs fill a
 **km wallet**, and the wallet pays for every step your hooded **scout** takes there: 1 km in the world costs
 1 km of real running. Everything you find there pays through the ledger as before.
 
@@ -61,7 +64,8 @@ rusting port, rivers with plank bridges, ten regions, 121 towns, villages and la
 - **ACT**: the big round button does whatever is next to you: **FIGHT** a foe camp, **RAID** the stronghold,
   **SMASH** junk, or **TRAVEL** from a waypoint. F or Enter on a computer.
 - **Tap the ground** to send your scout there: the App works out the easiest way across country, round water
-  and cliffs, shows the line on the ground and what it costs; **GO** spends that and the scout walks it.
+  and cliffs, shows the line on the ground and what it costs; **GO** spends that and the scout walks it. The
+  line bends round houses, walls and scenery; a tap on a building sends the scout to its doorstep.
 - **Minimap** (top right): turns with the camera, shows the fog, your finds and foe camps. Tap it, or **MAP**,
   for the full map.
 - **The map** is the parchment view of the whole world, with the paths between settlements. It also shows the
@@ -74,7 +78,8 @@ rusting port, rivers with plank bridges, ten regions, 121 towns, villages and la
   regions with their bosses.
 - **The ground** costs wallet km for each km walked, and slows the scout the same way. The sea, deep water and
   cliffs block the way; paths are quickest. Houses, walls, towers and standing stones are solid: the scout
-  slides along them and has to walk round, through a fort's gate or along a town's streets.
+  slides along them and has to walk round, through a fort's gate or along a town's streets. Towns have two
+  streets crossing at a market square, with the main street along the path in.
 
   | Ground | Cost per km |
   |---|---|
@@ -90,7 +95,8 @@ rusting port, rivers with plank bridges, ten regions, 121 towns, villages and la
   | Snow | 2.2 |
 
 - **Places**: a place is found when your scout passes within its ring: 250 m of a village's centre, 400 m of
-  a town or airstrip, 300 m of wild ground, 120 m of other landmarks. A village pays 5 caps and 5 Scrap Parts,
+  a town or airstrip, 300 m of wild ground, 200 m of a shipwreck, 150 m of a mill or mine, 120 m of other
+  landmarks. A village pays 5 caps and 5 Scrap Parts,
   a town 15 caps, a landmark 25 caps and a random card (60% Salvage, 30% Rare, 9% Relic, 1% Legendary). About
   one place in six is a hidden cache: 25 caps and a card of the rarity it holds, and it shows itself only once
   found. The App also sets `input_number.ashfall_places_discovered`.

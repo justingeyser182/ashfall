@@ -147,12 +147,34 @@ const PROPS = {
   shrub: merged([[new THREE.IcosahedronGeometry(1.3, 0), '#8a8a4a', M4(0, 0.7, 0, 1, 0.7, 1)], [new THREE.IcosahedronGeometry(0.9, 0), '#9a8a50', M4(1, 0.5, 0.4, 1, 0.7, 1)]]),
   reed: merged([0, 1, 2, 3].map(k => [new THREE.ConeGeometry(0.18, 2.6, 3), '#9aa060', M4(Math.cos(k * 1.7) * 0.8, 1.3, Math.sin(k * 1.7) * 0.8, 1, 1, 1, 0, 0.12 * Math.sin(k), 0.12 * Math.cos(k))])),
   boulder: merged([[new THREE.DodecahedronGeometry(1.8, 0), '#8a8278', M4(0, 0.6, 0, 1.2, 0.8, 1)]]),
+  stump: merged([[new THREE.CylinderGeometry(0.6, 0.75, 1, 6), '#6a4a30', M4(0, 0.4)], [new THREE.CylinderGeometry(0.5, 0.5, 0.1, 6), '#b89a6a', M4(0, 0.92)]]),
+  log: merged([[new THREE.CylinderGeometry(0.5, 0.55, 7, 6), '#5a4030', M4(0, 0.4, 0, 1, 1, 1, 0, 0, Math.PI / 2)], [new THREE.IcosahedronGeometry(0.7, 0), '#4c7a40', M4(2, 0.7, 0.3, 1, 0.6, 1)]]),
+  bush: merged([[new THREE.IcosahedronGeometry(1.6, 0), '#4a7a3a', M4(0, 1, 0, 1, 0.8, 1)], [new THREE.IcosahedronGeometry(1.1, 0), '#5a8a42', M4(1.2, 0.8, 0.5, 1, 0.8, 1)], [new THREE.IcosahedronGeometry(1, 0), '#3f6a35', M4(-0.9, 0.7, -0.6, 1, 0.8, 1)]]),
+  fern: merged([0, 1, 2].map(k => [new THREE.ConeGeometry(0.7, 1.6, 4, 1, true), k % 2 ? '#4f8a3a' : '#5e9a44', M4(Math.cos(k * 2.1) * 0.6, 0.6, Math.sin(k * 2.1) * 0.6, 1, 1, 1, k, 0.35 * Math.sin(k * 2.1), 0.35 * Math.cos(k * 2.1))])),
+  tuft: merged([0, 1, 2, 3, 4].map(k => [new THREE.ConeGeometry(0.16, 1.1, 3, 1, true), k % 2 ? '#8aa04a' : '#9aae58', M4(Math.cos(k * 1.3) * 0.45, 0.5, Math.sin(k * 1.3) * 0.45, 1, 1, 1, 0, 0.25 * Math.sin(k * 2), 0.25 * Math.cos(k * 2))])),
+  flowers: merged([0, 1, 2, 3, 4].map(k => [new THREE.OctahedronGeometry(0.3, 0), ['#e8d040', '#e86a6a', '#f0f0e0', '#b07ad8'][k % 4], M4(Math.cos(k * 2.1) * (0.4 + k * 0.18), 0.5, Math.sin(k * 2.1) * (0.4 + k * 0.18))])),
+  pebbles: merged([[new THREE.OctahedronGeometry(0.5, 0), '#9a9288', M4(0, 0.15, 0, 1.2, 0.5, 1)], [new THREE.OctahedronGeometry(0.35, 0), '#857e74', M4(0.8, 0.1, 0.4, 1, 0.5, 1)], [new THREE.OctahedronGeometry(0.3, 0), '#a8a094', M4(-0.5, 0.1, 0.7, 1, 0.5, 1)]]),
   rubble: merged([[new THREE.BoxGeometry(2.4, 1.2, 1.8), '#9a8470', M4(0, 0.4, 0, 1, 1, 1, 0.4)], [new THREE.BoxGeometry(1.4, 0.8, 1.4), '#7a6a5a', M4(1.5, 0.3, 0.8, 1, 1, 1, 1.1, 0.2)]]),
 };
-// which props grow where: [class, prop, chance per cell, min scale, max scale]
-const GROWS = [[FOREST, 'pine', 0.34, 0.8, 1.35], [FOREST, 'oak', 0.08, 0.8, 1.2], [GRASS, 'oak', 0.012, 0.8, 1.3], [GRASS, 'boulder', 0.006, 0.5, 1.2],
-  [HEATH, 'shrub', 0.14, 0.7, 1.4], [HEATH, 'dead', 0.015, 0.8, 1.2], [MARSH, 'reed', 0.3, 0.8, 1.3], [ROCK, 'boulder', 0.09, 0.6, 1.8],
-  [RUINS, 'rubble', 0.12, 0.7, 1.4], [SAND, 'dead', 0.01, 0.7, 1.1], [SNOW, 'boulder', 0.015, 0.6, 1.4]];
+// which props grow where: [class, prop, chance per cell, min scale, max scale, ground cover?, clumping]
+// Big props (trees, rocks) take at most one per cell; ground cover (grass, flowers, ferns, stones) one more.
+// Clumping follows a slow noise, so trees stand in copses and heather in patches rather than evenly.
+const COVER = new Set(['fern', 'tuft', 'flowers', 'pebbles']);   // only drawn near the scout
+const GROWS = [
+  [FOREST, 'pine', 0.34, 0.8, 1.35], [FOREST, 'oak', 0.08, 0.8, 1.2], [FOREST, 'stump', 0.02, 0.8, 1.2], [FOREST, 'log', 0.02, 0.8, 1.2], [FOREST, 'bush', 0.05, 0.8, 1.3],
+  [GRASS, 'oak', 0.01, 0.8, 1.3, 0, 0.22], [GRASS, 'pine', 0.004, 0.8, 1.2, 0, 0.12], [GRASS, 'bush', 0.02, 0.8, 1.4, 0, 0.06], [GRASS, 'boulder', 0.006, 0.5, 1.2],
+  [HEATH, 'shrub', 0.12, 0.7, 1.4, 0, 0.2], [HEATH, 'dead', 0.015, 0.8, 1.2], [HEATH, 'boulder', 0.01, 0.5, 1.0],
+  [MARSH, 'reed', 0.3, 0.8, 1.3], [MARSH, 'dead', 0.015, 0.7, 1.1], [ROCK, 'boulder', 0.09, 0.6, 1.8], [RUINS, 'rubble', 0.1, 0.7, 1.4],
+  [SAND, 'dead', 0.01, 0.7, 1.1], [SNOW, 'boulder', 0.015, 0.6, 1.4], [SNOW, 'pine', 0.01, 0.7, 1.0],
+  [FOREST, 'fern', 0.3, 0.8, 1.5, 1], [GRASS, 'tuft', 0.22, 1.2, 2.2, 1], [GRASS, 'flowers', 0.06, 1, 1.8, 1, 0.12], [HEATH, 'tuft', 0.12, 1, 1.8, 1],
+  [HEATH, 'flowers', 0.03, 1, 1.6, 1], [HEATH, 'pebbles', 0.03, 1, 1.6, 1], [MARSH, 'tuft', 0.15, 1, 1.8, 1], [SAND, 'pebbles', 0.04, 1, 1.6, 1],
+  [ROCK, 'pebbles', 0.12, 1, 2, 1], [SNOW, 'pebbles', 0.03, 1, 1.6, 1], [RUINS, 'tuft', 0.06, 1, 1.6, 1]];
+// a slow, smooth noise from 0 to 1, about sc cells across
+function vnoise(i, j, sc, salt) {
+  const fx = i / sc, fz = j / sc, a = Math.floor(fx), b = Math.floor(fz), u = fx - a, v = fz - b, su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+  const h00 = hash(a, b, salt), h10 = hash(a + 1, b, salt), h01 = hash(a, b + 1, salt), h11 = hash(a + 1, b + 1, salt);
+  return (h00 * (1 - su) + h10 * su) * (1 - sv) + (h01 * (1 - su) + h11 * su) * sv;
+}
 
 // ---- terrain chunks -------------------------------------------------------------------------------------------
 function buildChunk(ci, cj) {
@@ -204,24 +226,33 @@ function buildChunk(ci, cj) {
       planks.push([new THREE.CylinderGeometry(0.35, 0.35, 8, 5), '#4a3220', M4(px, B[4] - 3.6, pz)]); }
   }
   if (planks.length) grp.add(new THREE.Mesh(merged(planks), propMat));
+  // the scenery: farms, ruins, cabins, boats... one merged mesh and one ink hull per chunk
+  const here = G.feats.filter(F => F.x >= X0 && F.x < X1 && F.z >= Z0 && F.z < Z1);
+  if (here.length) { const tmp = new THREE.Group(); for (const F of here) feature(tmp, F); mergeInto(grp, tmp); }
   // trees, shrubs, reeds and rocks
   const lists = {};
   for (let b = 0; b < CH; b++) for (let a = 0; a < CH; a++) {
     const i = i0 + a, j = j0 + b, k = cellC(i, j);
     if (cellD(i, j) > 0) continue;
-    for (const [cl, prop, p, s0, s1] of GROWS) {
-      if (cl !== k || hash(i, j, prop.length) >= p) continue;
-      const x = (i + 0.15 + 0.7 * hash(i, j, 11)) * G.cx, z = (j + 0.15 + 0.7 * hash(i, j, 12)) * G.cz, s = s0 + (s1 - s0) * hash(i, j, 13);
-      (lists[prop] || (lists[prop] = [])).push([x, groundAt(x, z) - 0.2, z, s, hash(i, j, 14) * 6.28]);
-      break;
-    }
+    let took = [false, false];
+    GROWS.forEach(([cl, prop, p, s0, s1, cover = 0, clump = 0], n) => {
+      if (cl !== k || took[cover]) return;
+      if (clump) p += clump * Math.max(0, vnoise(i, j, 26, n) - 0.55) / 0.45;
+      if (hash(i, j, 100 + n) >= p) return;
+      took[cover] = true;
+      const o = cover ? 0.5 : 0, x = (i + 0.1 + 0.8 * hash(i, j, 11 + o * 40)) * G.cx, z = (j + 0.1 + 0.8 * hash(i, j, 12 + o * 40)) * G.cz, s = s0 + (s1 - s0) * hash(i, j, 13 + n);
+      if (AW.blocked(x, z, cover ? 0 : 1.5)) return;   // nothing grows through a house or a fence
+      (lists[prop] || (lists[prop] = [])).push([x, groundAt(x, z) - 0.2, z, s, hash(i, j, 14 + n) * 6.28]);
+    });
   }
   const m = new THREE.Matrix4(), tint = new THREE.Color();
   for (const [prop, L] of Object.entries(lists)) {
     const im = new THREE.InstancedMesh(PROPS[prop], propMat, L.length);
     L.forEach(([x, y, z, s, r], k) => { im.setMatrixAt(k, m.copy(M4(x, y, z, s, s, s, r))); const t = 0.85 + 0.3 * hash(k, ci * 999 + cj, 5); im.setColorAt(k, tint.setRGB(t, t, t)); });
     im.computeBoundingSphere(); grp.add(im);
+    if (COVER.has(prop)) (grp.userData.cover || (grp.userData.cover = [])).push(im);
   }
+  grp.userData.mid = [X0 + (X1 - X0) / 2, Z0 + (Z1 - Z0) / 2];
   scene.add(grp);
   return grp;
 }
@@ -255,11 +286,20 @@ function buildOcean() {
 // ---- places: towns, villages and landmarks, built when their ground is explored -------------------------------
 const placeGroups = new Map();
 // ---- solids: what the scout can't walk through ------------------------------------------------------------------
-// Each built place keeps its walls, houses and towers as boxes (turned by rot) and circles, in world metres.
-const solids = new Map();   // place id -> [{x, z, r} | {x, z, hw, hd, c, s}]
+// Houses, walls, towers and the scenery keep boxes (turned by rot) and circles, in world metres, filed in 100 m
+// buckets. They are all worked out at set-up, built or not, so tap trips can plan round them.
+const SB = 100, buckets = new Map(), NONE = [], solidDone = new Set();
 let solidList = null;       // the shapes being built for one place
 const solidBox = (x, z, hw, hd, rot = 0) => solidList && solidList.push({ x, z, hw, hd, c: Math.cos(rot), s: Math.sin(rot) });
 const solidRound = (x, z, r) => solidList && solidList.push({ x, z, r });
+function fileSolid(q) {
+  const e = (q.r !== undefined ? q.r : Math.hypot(q.hw, q.hd)) + 3;
+  for (let bx = Math.floor((q.x - e) / SB); bx <= Math.floor((q.x + e) / SB); bx++)
+    for (let bz = Math.floor((q.z - e) / SB); bz <= Math.floor((q.z + e) / SB); bz++) {
+      const k = bx * 4096 + bz; let L = buckets.get(k); if (!L) buckets.set(k, L = []); L.push(q);
+    }
+}
+const nearSolids = (x, z) => buckets.get(Math.floor(x / SB) * 4096 + Math.floor(z / SB)) || NONE;
 // how far a circle of radius rad at (x, z) sinks into a shape, and the way out (null when clear)
 function sink(q, x, z, rad) {
   const dx = x - q.x, dz = z - q.z;
@@ -271,15 +311,11 @@ function sink(q, x, z, rad) {
   if (px < pz) { const sx = Math.sign(lx) || 1; return { p: px, nx: sx * q.c, nz: -sx * q.s }; }
   const sz = Math.sign(lz) || 1; return { p: pz, nx: sz * q.s, nz: sz * q.c };
 }
-function* nearSolids(x, z) {
-  for (const [id, list] of solids) { const p = byId.get(id); if (!p || Math.abs(p.x - x) > 260 || Math.abs(p.z - z) > 260) continue; yield* list; }
-}
-const byId = new Map();
 // is a scout of radius rad at (x, z) inside anything?
 AW.blocked = (x, z, rad = 1) => { for (const q of nearSolids(x, z)) if (sink(q, x, z, rad)) return true; return false; };
 // a step from (x0, z0) to (x1, z1): slides along walls instead of stopping dead; returns where it ends
 AW.slide = (x0, z0, x1, z1, rad = 1) => {
-  if (AW.blocked(x0, z0, rad)) return [x1, z1];             // already inside (an old save, a tap trip): let it walk out
+  if (AW.blocked(x0, z0, rad)) return [x1, z1];             // already inside (an old save): let it walk out
   if (!AW.blocked(x1, z1, rad)) return [x1, z1];
   if (!AW.blocked(x1, z0, rad)) return [x1, z0];
   if (!AW.blocked(x0, z1, rad)) return [x0, z1];
@@ -295,16 +331,83 @@ AW.push = (x, z, rad = 1) => {
   }
   return [x, z];
 };
+// a tap trip's way, bent round houses, walls and scenery: the App plans across ground cells and knows
+// nothing of buildings. pts and the answer are [[x, z], ...] in world metres.
+const walkable = (x, z, rad) => { const k = cellC(Math.floor(x / G.cx), Math.floor(z / G.cz)); return G.effort[k] > 0 && !AW.blocked(x, z, rad); };
+const clearLine = (a, b, rad) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 1); for (let t = 1; t < n; t++) if (!walkable(a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n, rad)) return false; return true; };
+function gridWay(a, b, rad) {   // A* on a 1.5 m grid in a box round a and b
+  const S = 1.5, pad = 45, x0 = Math.min(a[0], b[0]) - pad, z0 = Math.min(a[1], b[1]) - pad;
+  const W = Math.ceil((Math.max(a[0], b[0]) + pad - x0) / S), H = Math.ceil((Math.max(a[1], b[1]) + pad - z0) / S);
+  if (W * H > 90000) return null;
+  const cell = (x, z) => [Math.round((x - x0) / S), Math.round((z - z0) / S)];
+  const [ai, aj] = cell(...a), [bi, bj] = cell(...b), N = W * H, gs = new Float32Array(N).fill(1e9), from = new Int32Array(N).fill(-1), shut = new Uint8Array(N), free = new Int8Array(N);
+  const ok = (i, j) => { const k = j * W + i; if (!free[k]) free[k] = walkable(x0 + i * S, z0 + j * S, rad) ? 1 : -1; return free[k] > 0; };
+  const heap = [], push = (f, k) => { heap.push([f, k]); let n = heap.length - 1; while (n) { const p = (n - 1) >> 1; if (heap[p][0] <= heap[n][0]) break; [heap[p], heap[n]] = [heap[n], heap[p]]; n = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let n = 0; for (;;) { const l = 2 * n + 1, r = l + 1; let m = n; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === n) break; [heap[m], heap[n]] = [heap[n], heap[m]]; n = m; } } return top; };
+  const s0 = aj * W + ai, goal = bj * W + bi; gs[s0] = 0; push(0, s0);
+  while (heap.length) {
+    const [, k] = pop(); if (shut[k]) continue; shut[k] = 1; if (k === goal) break;
+    const i = k % W, j = (k / W) | 0;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue; const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= H) continue;
+      const q = nj * W + ni; if (shut[q] || (q !== goal && !ok(ni, nj))) continue;
+      if (di && dj && (!ok(i + di, j) || !ok(i, j + dj))) continue;      // no cutting corners
+      const g = gs[k] + (di && dj ? 1.414 : 1); if (g < gs[q]) { gs[q] = g; from[q] = k; push(g + Math.hypot(ni - bi, nj - bj), q); }
+    }
+  }
+  if (from[goal] < 0) return null;
+  const way = []; for (let k = goal; k >= 0; k = from[k]) way.push([x0 + (k % W) * S, z0 + ((k / W) | 0) * S]);
+  way.reverse(); way[0] = a; way[way.length - 1] = b;
+  const out = [a]; let at = 0;                         // pull the string tight
+  while (at < way.length - 1) { let nx = at + 1; while (nx + 1 < way.length && clearLine(way[at], way[nx + 1], rad)) nx++; out.push(way[nx]); at = nx; }
+  return out;
+}
+AW.detour = (pts, rad = 1.3) => {
+  if (!G || !pts || pts.length < 2) return pts;
+  const S = [];                                       // every 2 m, keeping the App's own corners
+  for (let k = 0; k < pts.length; k++) {
+    if (k) { const [ax, az] = pts[k - 1], [bx, bz] = pts[k], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 2);
+      for (let t = 1; t < n; t++) S.push({ p: [ax + (bx - ax) * t / n, az + (bz - az) * t / n] }); }
+    S.push({ p: pts[k], corner: true });
+  }
+  const last = S.length - 1;
+  if (AW.blocked(...S[last].p, rad)) { S[last].p = AW.push(...S[last].p, rad + 0.3); }
+  const bad = S.map((q, k) => k > 0 && k < last && AW.blocked(q.p[0], q.p[1], rad));
+  if (!bad.includes(true)) return pts;
+  const out = [];
+  for (let k = 0; k <= last; k++) {
+    if (!bad[k]) { if (S[k].corner || bad[k + 1] || bad[k - 1]) out.push(S[k].p); continue; }
+    let e = k; while (bad[e]) e++;
+    const a = out[out.length - 1], b = S[e].p, g = gridWay(a, b, rad);
+    if (g) out.push(...g.slice(1, -1)); else for (let t = k; t < e; t++) out.push(S[t].p);
+    k = e - 1;
+  }
+  return out;
+};
 const WALL = ['#b8a080', '#a8907a', '#c8b090', '#9a8a7a', '#b09070', '#8a9a8a'], ROOF = ['#a8483a', '#8a5a3a', '#6a6a6a', '#9a6a3a', '#7a4a3a'];
-function okSite(x, z) { const k = cellC(Math.floor(x / G.cx), Math.floor(z / G.cz)); return G.effort[k] > 0 && cellD(Math.floor(x / G.cx), Math.floor(z / G.cz)) === 0; }
+function okSite(x, z, clear = 1) { // dry ground, and nothing built on a path or right by one
+  const i = Math.floor(x / G.cx), j = Math.floor(z / G.cz), k = cellC(i, j);
+  if (!(G.effort[k] > 0) || cellD(i, j) > 0) return false;
+  for (let dj = -clear; dj <= clear; dj++) for (let di = -clear; di <= clear; di++) { const q = cellC(i + di, j + dj); if (q === PATH || q === SHALLOWS || q === DEEP || q === SEA) return false; }
+  return true;
+}
+// a free footprint: no other solid of this place within the box's reach
+const roomFor = (x, z, r) => !solidList || solidList.every(q => Math.hypot(q.x - x, q.z - z) > r + (q.r !== undefined ? q.r : Math.max(q.hw, q.hd)));
+// which way a town's main street runs: along the path that comes into it
+function streetAngle(p, r) {
+  let best = null, bd = 1e9;
+  for (const [x, z] of G.roadPts) { const d = Math.hypot(x - p.x, z - p.z); if (d > 40 && d < 160 && Math.abs(d - 95) < bd) { bd = Math.abs(d - 95); best = [x, z]; } }
+  return best ? Math.atan2(-(best[1] - p.z), best[0] - p.x) : r() * Math.PI;
+}
 function base(x, z, r) { return Math.min(groundAt(x - r, z - r), groundAt(x + r, z - r), groundAt(x - r, z + r), groundAt(x + r, z + r), groundAt(x, z)); }
 function withInk(grp, mesh, w = 0.06) {
   grp.add(mesh);
   const o = new THREE.Mesh(mesh.geometry, ink); o.position.copy(mesh.position); o.rotation.copy(mesh.rotation);
   o.scale.copy(mesh.scale).multiplyScalar(1 + w); grp.add(o);
 }
-function house(grp, x, z, r, ruined) {
-  const w = 6 + r() * 6, d = 6 + r() * 5, h = 4 + r() * 5, rot = r() * Math.PI, y = base(x, z, Math.max(w, d) / 2);
+function house(grp, x, z, r, ruined, facing) {
+  const w = 6 + r() * 6, d = 6 + r() * 5, h = 4 + r() * 5, spin = r() * Math.PI, rot = facing === undefined ? spin : facing, y = base(x, z, Math.max(w, d) / 2);
+  if (!roomFor(x, z, Math.max(w, d) / 2 + 1)) return;
   const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h + 3, d), mat(WALL[Math.floor(r() * WALL.length)]));
   wall.position.set(x, y + (h + 3) / 2 - 3, z); wall.rotation.y = rot; withInk(grp, wall); solidBox(x, z, w / 2, d / 2, rot);
   if (!ruined) {
@@ -321,15 +424,86 @@ function tower(grp, x, z, h, rad, col, top) {
   if (top) { const c = new THREE.Mesh(new THREE.ConeGeometry(rad * 1.2, rad * 1.6, 7), mat(top)); c.position.set(x, y + h + rad * 0.8, z); withInk(grp, c); }
   return y + h;
 }
-function buildPlace(p) {
+const HULL = new THREE.MeshLambertMaterial({ color: '#6a4a30', flatShading: true, side: THREE.DoubleSide });
+// little set pieces, shared by places and the scenery
+function box(grp, w, h, d, col, x, y, z, rot = 0, solid = true, rx = 0, rz = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(col)); m.position.set(x, y, z); m.rotation.set(rx, rot, rz); withInk(grp, m);
+  if (solid) solidBox(x, z, w / 2, d / 2, rot); return m;
+}
+function well(grp, x, z) {
+  const y = base(x, z, 2); solidRound(x, z, 1.9);
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.9, 1.4, 9, 1, true), mat('#8a8278')); ring.position.set(x, y + 0.6, z); withInk(grp, ring);
+  for (const s of [-1, 1]) box(grp, 0.3, 3.2, 0.3, '#5a4030', x + s * 1.6, y + 1.6, z, 0, false);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.6, 1.4, 4), mat('#8a5a3a')); roof.position.set(x, y + 3.8, z); roof.rotation.y = Math.PI / 4; withInk(grp, roof);
+}
+function stall(grp, x, z, rot, cloth) {
+  const y = base(x, z, 2.5); solidBox(x, z, 2.2, 1.4, rot);
+  box(grp, 4.2, 1, 2.4, '#7a5a3a', x, y + 0.5, z, rot, false);
+  for (const [a, b] of [[-1.9, -1.1], [1.9, -1.1], [-1.9, 1.1], [1.9, 1.1]]) box(grp, 0.2, 3, 0.2, '#4a3422', x + a * Math.cos(rot) + b * Math.sin(rot), y + 1.5, z - a * Math.sin(rot) + b * Math.cos(rot), 0, false);
+  box(grp, 4.8, 0.25, 3, cloth, x, y + 3.1, z, rot, false, 0.18);
+}
+function lamp(grp, x, z) {
+  const y = base(x, z, 0.5); solidRound(x, z, 0.4);
+  box(grp, 0.3, 5, 0.3, '#3a3a3a', x, y + 2.5, z, 0, false);
+  const l = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 0), glowMat(0xffd27a)); l.position.set(x, y + 5.2, z); l.userData.flicker = true; grp.add(l);
+}
+function fence(grp, x, z, w, d, rot, gate) {    // a fenced plot, w by d, with a gap on one long side
+  const y = base(x, z, Math.max(w, d) / 2), c = Math.cos(rot), sn = Math.sin(rot);
+  const at = (a, b) => [x + a * c + b * sn, z - a * sn + b * c];
+  const side = (a0, b0, a1, b1) => {
+    const len = Math.hypot(a1 - a0, b1 - b0); if (len < 1) return;
+    const [mx, mz] = at((a0 + a1) / 2, (b0 + b1) / 2), rr = rot + Math.atan2(-(b1 - b0), a1 - a0);
+    box(grp, len, 0.25, 0.2, '#7a5a3a', mx, y + 0.9, mz, rr, true); box(grp, len, 0.25, 0.2, '#7a5a3a', mx, y + 0.4, mz, rr, false);
+    for (let t = 0; t <= len; t += 4) { const [px, pz] = at(a0 + (a1 - a0) * t / len, b0 + (b1 - b0) * t / len); box(grp, 0.3, 1.4, 0.3, '#5a4030', px, y + 0.6, pz, 0, false); }
+  };
+  side(-w / 2, -d / 2, w / 2, -d / 2); side(-w / 2, -d / 2, -w / 2, d / 2); side(w / 2, -d / 2, w / 2, d / 2);
+  if (gate) { side(-w / 2, d / 2, -3, d / 2); side(3, d / 2, w / 2, d / 2); } else side(-w / 2, d / 2, w / 2, d / 2);
+  return { at, y };
+}
+function crops(grp, x, z, w, d, rot, col, r) {
+  const y = base(x, z, Math.max(w, d) / 2);
+  for (let b = -d / 2 + 2; b < d / 2 - 1; b += 2.6) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w - 3, 0.7 + r() * 0.3, 1.1), mat(col));
+    m.position.set(x + b * Math.sin(rot), y + 0.3, z + b * Math.cos(rot)); m.rotation.y = rot; grp.add(m);
+  }
+}
+function hay(grp, x, z) {
+  const y = base(x, z, 1.6); solidRound(x, z, 1.5);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 2.2, 8), mat('#d8b860')); m.position.set(x, y + 1, z); m.rotation.z = Math.PI / 2; withInk(grp, m);
+}
+function buildPlace(p, dry) {
   const grp = new THREE.Group(), r = rng(p.id * 7919), x0 = p.x, z0 = p.z;
   solidList = [];
   const spread = (n, rad, f) => { for (let k = 0, tries = 0; k < n && tries < n * 6; tries++) { const a = r() * 6.283, d = rad * Math.sqrt(r()), x = x0 + Math.cos(a) * d, z = z0 + Math.sin(a) * d; if (okSite(x, z)) { f(x, z); k++; } } };
   if (p.kind === 'town') {
-    spread(20, 115, (x, z) => { if (Math.hypot(x - x0, z - z0) > 22) house(grp, x, z, r, r() < 0.35); });  // the square stays open
-    const tx = x0 + 30, tz = z0 - 26, top = tower(grp, tx, tz, 18, 3.5, '#8a7a6a');
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 5, 10), mat('#7a8a8a')); tank.position.set(tx, top + 2.5, tz); withInk(grp, tank);
-  } else if (p.kind === 'village') spread(7, 52, (x, z) => { if (Math.hypot(x - x0, z - z0) > 12) house(grp, x, z, r, r() < 0.4); });
+    // two streets crossing at an open square, the main one along the path in; houses face the streets
+    const th = streetAngle(p, r), CLOTH = ['#a8483a', '#3a6a8a', '#c89a3a', '#5a7a3a'];
+    for (let arm = 0; arm < 4; arm++) {
+      const a = th + arm * Math.PI / 2, ux = Math.cos(a), uz = -Math.sin(a), sx = Math.sin(a), sz = Math.cos(a);
+      for (let d = 30; d < 135; d += 16) for (const side of [-1, 1]) {
+        const x = x0 + ux * d + sx * side * 14, z = z0 + uz * d + sz * side * 14;
+        if (r() < 0.86 && okSite(x, z, 0)) house(grp, x, z, r, r() < 0.3, a);
+      }
+      for (let d = 26; d < 135; d += 36) { const x = x0 + ux * d + sx * 7.5, z = z0 + uz * d + sz * 7.5; if (okSite(x, z, 0)) lamp(grp, x, z); }
+    }
+    spread(10, 150, (x, z) => {   // the outskirts, off the streets
+      const dx = x - x0, dz = z - z0, along = Math.abs(dx * Math.cos(th) - dz * Math.sin(th)), across = Math.abs(dx * Math.sin(th) + dz * Math.cos(th));
+      if (Math.min(along, across) > 22 && Math.hypot(dx, dz) > 60) house(grp, x, z, r, r() < 0.4);
+    });
+    for (let k = 0; k < 4; k++) { const a = th + Math.PI / 4 + k * Math.PI / 2; stall(grp, x0 + Math.cos(a) * 13, z0 - Math.sin(a) * 13, a, CLOTH[k]); }
+    const ta = th + Math.PI / 4, tx = x0 + Math.cos(ta) * 48, tz = z0 - Math.sin(ta) * 48;
+    if (roomFor(tx, tz, 5)) { const top = tower(grp, tx, tz, 18, 3.5, '#8a7a6a');
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 5, 10), mat('#7a8a8a')); tank.position.set(tx, top + 2.5, tz); withInk(grp, tank); }
+  } else if (p.kind === 'village') {
+    spread(8, 55, (x, z) => { if (Math.hypot(x - x0, z - z0) > 12) house(grp, x, z, r, r() < 0.35); });
+    if (okSite(x0 + 9, z0 + 9, 0) && roomFor(x0 + 9, z0 + 9, 3)) well(grp, x0 + 9, z0 + 9);
+    for (let k = 0; k < 2; k++) {   // fenced gardens and fields at the edge, with hay
+      const a = r() * 6.283, d = 70 + r() * 25, x = x0 + Math.cos(a) * d, z = z0 + Math.sin(a) * d, rot = r() * Math.PI, w = 22 + r() * 14, dd = 16 + r() * 8;
+      if (!okSite(x, z) || !okSite(x + 10, z + 10) || !okSite(x - 10, z - 10) || !roomFor(x, z, Math.max(w, dd) / 2 + 2)) continue;
+      fence(grp, x, z, w, dd, rot, true); crops(grp, x, z, w, dd, rot, r() < 0.5 ? '#c8b050' : '#6a9a3a', r);
+      const hx = x + Math.cos(rot) * (w / 2 + 4), hz = z - Math.sin(rot) * (w / 2 + 4); if (okSite(hx, hz, 0)) hay(grp, hx, hz);
+    }
+  }
   else if (p.kind === 'fort') {
     const S = 26, y = base(x0, z0, S);
     for (let k = 0; k < 4; k++) {
@@ -363,14 +537,148 @@ function buildPlace(p) {
       const lx = -14 + k * 12; solidBox(x0 + lx * Math.cos(rot), z0 - lx * Math.sin(rot), 5, 1.8, rot); }
     const plat = new THREE.Mesh(new THREE.BoxGeometry(30, 1.2, 5), mat('#9a8a7a')); plat.position.set(4, 0.6, 5); withInk(g2, plat);
   }
+  else if (p.kind === 'mill') {     // a windmill with turning sails, and a shed
+    const y = base(x0, z0, 5); solidRound(x0, z0, 4.4);
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 4.2, 15, 8), mat('#c8b8a0')); t.position.set(x0, y + 7, z0); withInk(grp, t);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(3.6, 4, 8), mat('#6a4a3a')); cap.position.set(x0, y + 16.4, z0); withInk(grp, cap);
+    const hub = new THREE.Group(), face = r() * 6.283; hub.position.set(x0 + Math.sin(face) * 3.4, y + 13, z0 + Math.cos(face) * 3.4); hub.rotation.y = face; grp.add(hub);
+    const sails = new THREE.Group(); sails.userData.sail = true; hub.add(sails);
+    for (let k = 0; k < 4; k++) { const arm = new THREE.Mesh(new THREE.BoxGeometry(1.8, 10, 0.2), mat(k % 2 ? '#e8dcc0' : '#d8c8a8')); arm.position.set(Math.sin(k * Math.PI / 2) * 5.2, Math.cos(k * Math.PI / 2) * 5.2, 0); arm.rotation.z = -k * Math.PI / 2; withInk(sails, arm); }
+    house(grp, x0 + 12, z0 + 6, r, false);
+    fence(grp, x0 - 4, z0 + 24, 26, 16, r() * Math.PI, true);
+  } else if (p.kind === 'mine') {   // a pit head: a wheel on a frame, a tunnel in a spoil heap, carts on rails
+    const y = base(x0, z0, 8), rot = r() * Math.PI;
+    const heap = new THREE.Mesh(new THREE.ConeGeometry(14, 9, 7), mat('#5a5048')); heap.position.set(x0 - 16, y + 3, z0 + 8); withInk(grp, heap); solidRound(x0 - 16, z0 + 8, 11);
+    box(grp, 6, 5, 3, '#2a2420', x0 - 7, y + 2, z0 + 6, 0.4);
+    for (const s of [-1, 1]) box(grp, 0.6, 16, 0.6, '#5a4030', x0 + 4 + s * 3, y + 7.5, z0, 0, false, 0, s * 0.18);
+    solidBox(x0 + 4, z0, 4, 1.2);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(3, 0.35, 5, 12), mat('#4a4a4a')); wheel.position.set(x0 + 4, y + 15, z0); wheel.userData.sail = true; withInk(grp, wheel);
+    for (let k = 0; k < 2; k++) { const cx = x0 + 8 + k * 5 * Math.cos(rot), cz = z0 + 8 - k * 5 * Math.sin(rot); box(grp, 3, 1.6, 2, '#6a5a4a', cx, y + 1, cz, rot); }
+    box(grp, 22, 0.2, 0.3, '#3a3a3a', x0 + 10, y + 0.2, z0 + 7.2, rot, false); box(grp, 22, 0.2, 0.3, '#3a3a3a', x0 + 10, y + 0.2, z0 + 8.8, rot, false);
+  } else if (p.kind === 'wreck') {  // a ship broken on the shore: hull, ribs, a snapped mast
+    const y = base(x0, z0, 10), rot = r() * Math.PI;
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(4, 3, 26, 8, 1, true, 0, Math.PI), mat('#6a4a30'));
+    hull.position.set(x0, y + 1, z0); hull.rotation.set(0.25, rot, Math.PI / 2); hull.material = HULL; withInk(grp, hull); solidBox(x0, z0, 13, 4, rot);
+    for (let k = -2; k <= 2; k++) box(grp, 0.4, 6, 0.4, '#4a3420', x0 + k * 5 * Math.cos(rot) + 3 * Math.sin(rot), y + 3, z0 - k * 5 * Math.sin(rot) + 3 * Math.cos(rot), rot, false, 0, 0.3);
+    box(grp, 0.7, 14, 0.7, '#5a4030', x0, y + 6, z0, 0, false, 0.5, 0.2);
+    for (let k = 0; k < 3; k++) { const a = r() * 6.283, d = 10 + r() * 10; box(grp, 1.4, 1, 1.4, '#7a6040', x0 + Math.cos(a) * d, y + 0.4, z0 + Math.sin(a) * d, a); }
+  }
   if (p.hidden) { // a found hidden cache: a cairn with a glow
     const y = base(x0, z0, 2); solidRound(x0, z0, 1.4);
     for (let k = 0; k < 4; k++) { const s = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4 - k * 0.25, 0), mat('#8a8278')); s.position.set(x0, y + 0.8 + k * 1.6, z0); withInk(grp, s); }
     const gl = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), glowMat(0xffe14a)); gl.position.set(x0, y + 8, z0); gl.userData.spin = true; grp.add(gl);
   }
-  scene.add(grp);
-  solids.set(p.id, solidList); solidList = null;
+  if (!dry) scene.add(grp);
+  if (!solidDone.has(p.id)) { solidList.forEach(fileSolid); solidDone.add(p.id); }
+  solidList = null;
+  if (dry) { grp.traverse(o => o.geometry && o.geometry.dispose()); return null; }
   return grp;
+}
+
+// ---- the scenery between places -------------------------------------------------------------------------------
+// One in every 200 m square or so has something in it: a farm, a ruin, a cabin, a beached boat... worked out
+// from the square alone, so it is always the same. They are solid like houses; none of them pays anything.
+const FEAT_BY = {
+  [GRASS]: [['farm', 0.33], ['ruin', 0.2], ['well', 0.1], ['hay', 0.14], ['cart', 0.13], ['stone', 0.1]],
+  [HEATH]: [['ruin', 0.3], ['camp', 0.25], ['stone', 0.25], ['cart', 0.2]],
+  [FOREST]: [['cabin', 0.4], ['logs', 0.35], ['shrine', 0.25]],
+  [SAND]: [['boat', 0.5], ['ruin', 0.25], ['camp', 0.25]],
+  [MARSH]: [['stilts', 0.5], ['walk', 0.5]],
+  [ROCK]: [['cairn', 0.5], ['rtower', 0.5]],
+  [SNOW]: [['cairn', 0.6], ['rtower', 0.4]],
+};
+function scenery() {
+  G.feats = AW.feats = [];
+  const M = 200, n = Math.ceil(G.size / M);
+  for (let I = 0; I < n; I++) for (let J = 0; J < n; J++) {
+    if (hash(I, J, 77) > 0.5) continue;
+    const x = (I + 0.15 + 0.7 * hash(I, J, 78)) * M, z = (J + 0.15 + 0.7 * hash(I, J, 79)) * M;
+    const k = cellC(Math.floor(x / G.cx), Math.floor(z / G.cz)), list = FEAT_BY[k];
+    if (!list || !okSite(x, z, 2)) continue;
+    if (AW.places.some(p => Math.hypot(p.x - x, p.z - z) < (p.kind === 'town' ? 260 : 170))) continue;
+    let h = hash(I, J, 80), kind = list[list.length - 1][0];
+    for (const [kk, w] of list) { if (h < w) { kind = kk; break; } h -= w; }
+    const F = { x, z, kind, rot: hash(I, J, 81) * Math.PI, seed: I * 7919 + J * 104729 + 17 };
+    if (kind === 'farm' && ![[-18, -12], [18, -12], [-18, 12], [18, 12]].every(([a, b]) => okSite(x + a, z + b, 0))) F.kind = 'hay';
+    G.feats.push(F);
+    const tmp = new THREE.Group(); solidList = []; feature(tmp, F); solidList.forEach(fileSolid); solidList = null;
+    tmp.traverse(o => o.geometry && o.geometry.dispose());
+  }
+}
+function feature(g, F) {
+  const r = rng(F.seed), { x, z, rot } = F, c = Math.cos(rot), sn = Math.sin(rot), at = (a, b) => [x + a * c + b * sn, z - a * sn + b * c];
+  const y = base(x, z, 4);
+  switch (F.kind) {
+    case 'farm': {
+      const w = 30 + r() * 10, d = 20 + r() * 6; fence(g, x, z, w, d, rot, true); crops(g, x, z, w, d, rot, ['#c8b050', '#6a9a3a', '#a8883a'][Math.floor(r() * 3)], r);
+      const [hx, hz] = at(w / 2 + 9, 0); house(g, hx, hz, r, r() < 0.3, rot);
+      const [ax, az] = at(-w / 2 - 4, d / 3); hay(g, ax, az); const [bx, bz] = at(-w / 2 - 4, -d / 4); hay(g, bx, bz);
+      break;
+    }
+    case 'ruin': {
+      const h = 2 + r() * 3;
+      box(g, 9 + r() * 3, h, 0.9, '#9a8a78', ...at(0, -4).flatMap((v, i) => i ? [y + h / 2 - 0.5, v] : [v]), rot);
+      box(g, 0.9, h * 0.7, 7, '#8a7a68', ...at(-5, 0).flatMap((v, i) => i ? [y + h * 0.35 - 0.5, v] : [v]), rot);
+      for (let k = 0; k < 4; k++) { const [px, pz] = at(r() * 10 - 5, r() * 8 - 2); box(g, 1.2 + r(), 0.7, 1 + r(), '#7a6a5a', px, y + 0.2, pz, r() * 3, false); }
+      break;
+    }
+    case 'well': well(g, x, z); break;
+    case 'hay': for (let k = 0; k < 3; k++) { const [hx, hz] = at(k * 4 - 4, r() * 3); hay(g, hx, hz); } break;
+    case 'cart': {
+      box(g, 4.5, 1.2, 2.2, '#6a4a30', x, y + 1, z, rot, true, 0, 0.15);
+      for (const [a, b] of [[-1.5, -1.2], [1.5, -1.2], [-1.5, 1.2]]) { const [wx, wz] = at(a, b); const wh = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.15, 4, 8), mat('#3a2a1a')); wh.position.set(wx, y + 0.8, wz); wh.rotation.y = rot; g.add(wh); }
+      const [wx, wz] = at(2.4, 1.6); const fallen = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.15, 4, 8), mat('#3a2a1a')); fallen.position.set(wx, y + 0.15, wz); fallen.rotation.x = Math.PI / 2; g.add(fallen);
+      break;
+    }
+    case 'stone': for (let k = 0; k < 1 + Math.floor(r() * 3); k++) { const [px, pz] = at(k * 4, r() * 2); box(g, 1.6, 4 + r() * 3, 1.1, '#8a8a80', px, y + 2, pz, r() * 3, true, r() * 0.15); } break;
+    case 'camp': {
+      for (let k = 0; k < 8; k++) box(g, 0.6, 0.4, 0.6, '#6a6a62', x + Math.cos(k * 0.785) * 1.6, y + 0.2, z + Math.sin(k * 0.785) * 1.6, k, false);
+      const ash = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 0.1, 8), mat('#2a2420')); ash.position.set(x, y + 0.05, z); g.add(ash);
+      for (let k = 0; k < 3; k++) { const a = k * 2.1 + rot, lg = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 3, 6), mat('#5a4030')); lg.position.set(x + Math.cos(a) * 4, y + 0.35, z + Math.sin(a) * 4); lg.rotation.set(0, -a, Math.PI / 2); g.add(lg); }
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(2.6, 3.2, 4), mat('#8a7a5a')); const [tx, tz] = at(0, 7); tent.position.set(tx, y + 1.6, tz); tent.rotation.y = rot; withInk(g, tent); solidRound(tx, tz, 2.2);
+      break;
+    }
+    case 'cabin': {
+      box(g, 7, 3.6, 5, '#6a4a30', x, y + 1.6, z, rot);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 4.6, 2.4, 4, 1), mat('#4a5a3a')); roof.position.set(x, y + 4.6, z); roof.rotation.y = rot + Math.PI / 4; roof.scale.set(1, 1, 0.75); withInk(g, roof);
+      const [lx, lz] = at(6, 2); box(g, 2.4, 1.2, 1.6, '#5a4030', lx, y + 0.5, lz, rot);
+      break;
+    }
+    case 'logs': { for (let k = 0; k < 5; k++) { const lg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 6, 6), mat(k % 2 ? '#6a4a30' : '#5a4030')); const [lx, lz] = at(0, (k % 3) * 0.95 - 0.95); lg.position.set(lx, y + 0.45 + (k > 2 ? 0.8 : 0), lz); lg.rotation.set(0, rot, Math.PI / 2); g.add(lg); } solidBox(x, z, 3, 1.6, rot); break; }
+    case 'shrine': {
+      box(g, 2.4, 1.2, 2.4, '#8a8278', x, y + 0.5, z, rot);
+      box(g, 0.6, 3, 0.6, '#9a9288', x, y + 2.6, z, rot, false);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.6, 0), mat('#7ab0c8')); gem.position.set(x, y + 4.5, z); g.add(gem);
+      break;
+    }
+    case 'boat': {
+      const hull = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.2, 9, 7, 1, true, 0, Math.PI), HULL); hull.position.set(x, y + 0.6, z); hull.rotation.set(0.35, rot, Math.PI / 2); withInk(g, hull); solidBox(x, z, 4.5, 1.6, rot);
+      const [ox, oz] = at(3, 3); box(g, 4, 0.15, 0.3, '#7a5530', ox, y + 0.2, oz, rot + 0.4, false);
+      break;
+    }
+    case 'stilts': {
+      for (const [a, b] of [[-2.5, -2], [2.5, -2], [-2.5, 2], [2.5, 2]]) { const [px, pz] = at(a, b); box(g, 0.35, 4, 0.35, '#4a3422', px, y + 1.5, pz, 0, false); }
+      box(g, 6, 3, 5, '#7a6040', x, y + 4.8, z, rot, false); solidBox(x, z, 3, 2.5, rot);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 2.2, 4), mat('#9a8a50')); roof.position.set(x, y + 7.4, z); roof.rotation.y = rot + Math.PI / 4; withInk(g, roof);
+      break;
+    }
+    case 'walk': for (let k = 0; k < 7; k++) { const [px, pz] = at(k * 3.2 - 10, Math.sin(k) * 0.8); box(g, 3, 0.25, 2, '#7a5a3a', px, y + 0.5, pz, rot + Math.sin(k) * 0.1, false); } break;
+    case 'cairn': { solidRound(x, z, 1.6); for (let k = 0; k < 4; k++) { const st = new THREE.Mesh(new THREE.DodecahedronGeometry(1.6 - k * 0.3, 0), mat('#8a8278')); st.position.set(x, y + 0.9 + k * 1.7, z); withInk(g, st); } break; }
+    case 'rtower': {
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, 8, 7, 1, true), mat('#8a7a6a')); t.material.side; t.position.set(x, y + 3.5, z); withInk(g, t); solidRound(x, z, 3.2);
+      for (let k = 0; k < 4; k++) box(g, 1.4, 0.9, 1.2, '#7a6a5a', x + 5 + r() * 3, y + 0.3, z + r() * 6 - 3, r() * 3, false);
+      break;
+    }
+  }
+}
+// many little meshes into one coloured mesh and one ink hull: far fewer draw calls
+function mergeInto(grp, tmp) {
+  tmp.updateMatrixWorld(true);
+  const parts = [], hull = [];
+  tmp.traverse(o => { if (!o.isMesh) return; (o.material === ink ? hull : parts).push([o.geometry, o.material.color ? '#' + o.material.color.getHexString() : '#ffffff', o.matrixWorld.clone()]); });
+  if (parts.length) grp.add(new THREE.Mesh(merged(parts), propMat));
+  if (hull.length) grp.add(new THREE.Mesh(merged(hull), ink));
+  tmp.traverse(o => o.geometry && o.geometry.dispose());
 }
 
 // ---- marks: foe camps, the stronghold, dug-up caches -----------------------------------------------------------
@@ -533,7 +841,11 @@ AW.init = o => {
     if (run) G.bridges.push([run.a[0], run.a[1], run.b[0], run.b[1], run.y + 0.6, rd.major ? 6 : 4.5]);
   }
   FOGU.uFogK.value = 1 / G.size;
-  AW.places = o.places; byId.clear(); for (const p of o.places) byId.set(p.id, p);
+  AW.places = o.places;
+  G.roadPts = [];
+  for (const rd of o.roads || []) for (let k = 1; k < rd.pts.length; k++) { const [ax, az] = rd.pts[k - 1], [bx, bz] = rd.pts[k], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 15)); for (let t = 0; t < n; t++) G.roadPts.push([ax + (bx - ax) * t / n, az + (bz - az) * t / n]); }
+  for (const p of o.places) buildPlace(p, true);   // every place's walls, for walking and planning
+  scenery();
   buildOcean();
   AW.ready = true;
 };
@@ -576,6 +888,10 @@ AW.frame = f => {
   const reach = Math.min(2600, f.dist * 4.5 + 500);
   scene.fog.near = f.dist * 1.6 + 60; scene.fog.far = reach * 0.95;
   streamChunks(f.x, f.z, reach);
+  for (const g of chunks.values()) if (g.userData.cover) {  // grass, flowers, ferns and stones: close by only
+    const on = f.dist < 320 && Math.hypot(g.userData.mid[0] - f.x, g.userData.mid[1] - f.z) < 700;
+    for (const m of g.userData.cover) m.visible = on;
+  }
   // the scout
   const hs = HERO_SCALE * Math.max(1, f.dist / 130); hero.scale.setScalar(hs); // stays easy to see when zoomed out
   hero.position.set(f.x, y + (f.jump || 0), f.z);
@@ -595,7 +911,7 @@ AW.frame = f => {
       const near = Math.hypot(p.x - f.x, p.z - f.z) < reach + 300;
       const on = near && (f.found.has(p.id) || (!p.hidden && explored(p.x, p.z) > 0.5));
       if (on && !placeGroups.has(p.id)) placeGroups.set(p.id, buildPlace(p));
-      else if (!on && placeGroups.has(p.id)) { const g = placeGroups.get(p.id); scene.remove(g); g.traverse(q => q.geometry && q.geometry.dispose()); placeGroups.delete(p.id); solids.delete(p.id); }
+      else if (!on && placeGroups.has(p.id)) { const g = placeGroups.get(p.id); scene.remove(g); g.traverse(q => q.geometry && q.geometry.dispose()); placeGroups.delete(p.id); }
     }
   }
   refreshJunk(f.x, f.z);
@@ -604,6 +920,7 @@ AW.frame = f => {
     const u = o.userData; if (!u) return;
     if (u.flicker) o.scale.setScalar(0.85 + 0.25 * Math.abs(Math.sin(f.t * 9 + o.id)));
     if (u.spin) o.rotation.y = f.t * 1.5;
+    if (u.sail) o.rotation.z = f.t * 0.9;
     if (u.wave) { const p = o.geometry.attributes.position; for (let k = 0; k < p.count; k++) { const x = p.getX(k); p.setZ(k, Math.sin(f.t * 5 + x * 0.9) * 0.5 * (x + 3) / 6); } p.needsUpdate = true; }
   });
   for (let k = bits.length - 1; k >= 0; k--) {
