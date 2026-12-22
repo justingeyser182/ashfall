@@ -8,6 +8,7 @@ collection, pity counters, skill tree, Stims, decks and card mastery live in a S
 Python standard library only.
 """
 import datetime
+import math
 import json
 import os
 import random
@@ -401,13 +402,40 @@ def stim_kind(item_id):
 
 # ---- the App ----------------------------------------------------------------------------------------
 class Ashfall:
-    def __init__(self, ha, save, cards, options, rng=None, map_data=None):
+    def __init__(self, ha, save, cards, options, rng=None, map_data=None, real_data=None):
         self.ha, self.save, self.cards, self.opts = ha, save, cards, options
         self.by_id = {c['id']: c for c in cards['cards']}
         self.rng = rng or secrets.SystemRandom()
         self.lock = threading.RLock()
-        self.map = map_data
+        self.map = map_data            # The Ashlands: where the wallet walks you, and where finds are
+        self.real = real_data          # real major roads, only to score real runs (back roads, new ground)
         self._route_sync = 0.0
+        if self.map and self.map.get('world'):
+            self._move_to_world()
+
+    def _move_to_world(self):
+        """First start in a new world: trips walked on the old map are refunded (that map is gone), open
+        encounters and region milestones (keyed by region number) start afresh, and this week's caches, bounty
+        and stronghold are placed again in the new world. Beaten bosses, cards and caps all stay."""
+        w = self.map['world']
+        if self.save.meta('world') == w:
+            return
+        db = self.save.db
+        with db:
+            db.execute("UPDATE trips SET kind = 'old' WHERE kind != 'old'")
+            db.execute("UPDATE encounters SET status = 'expired' WHERE status = 'open'")
+            db.execute('DELETE FROM milestones')
+            wk = wasteland.week_key(datetime.date.today())
+            row = db.execute('SELECT data FROM weekly WHERE week = ?', (wk,)).fetchone()
+            if row:
+                old = json.loads(row[0])
+                db.execute('DELETE FROM weekly WHERE week = ?', (wk,))
+                W = self._week(wk)
+                W['raid'].update({k: v for k, v in old.get('raid', {}).items() if k in ('boss', 'max', 'race')})
+                for k in ('won_ts', 'bounty_paid'):
+                    W[k] = old.get(k)
+                self._week_save(wk, W)
+            self.save.set_meta('world', w)
 
     def base_price(self, pack):
         if pack == 'scrap_crate':
@@ -858,11 +886,15 @@ class Ashfall:
                 'scout': self.scout(),
                 'trips': [{'id': i, 'day': d, 'km': k, 'poly': pl, 'caps': c, 'note': n}
                           for i, d, k, pl, c, n in db.execute(
-                              'SELECT id, day, km, polyline, caps, note FROM trips ORDER BY id')],
+                              "SELECT id, day, km, polyline, caps, note FROM trips WHERE kind NOT IN ('old', 'warp') ORDER BY id")],
                 'travel': {'on': bool(self.land()), 'max_km': wasteland.TRAVEL_MAX_KM, 'walk_max_km': wasteland.WALK_MAX_KM,
                            'start_m': wasteland.WALK_START_M},
                 'discount': self.discount(),
                 'total': len(self.map['place_list']),
+                'world': {'id': self.map.get('world'), 'name': self.map.get('name'), 'start': self.map.get('start'),
+                          'size_m': self.map.get('size_m')},
+                'junk': {'smashed': self.smashed()[0], 'today': self.smashed()[1], 'day_max': wasteland.JUNK_DAY_MAX,
+                         'grid_m': wasteland.JUNK_GRID_M, 'reach_m': wasteland.JUNK_REACH_M},
             }
 
 
@@ -890,7 +922,7 @@ class Ashfall:
         if db.execute('SELECT 1 FROM run_stats WHERE activity_id = ?', (aid,)).fetchone():
             return
         seen = {r[0] for r in db.execute('SELECT cell FROM ground')}
-        st = wasteland.route_stats(self.map, pts, seen)
+        st = wasteland.route_stats(self.real or self.map, pts, seen)
         for c in st['cells']:
             db.execute('INSERT OR IGNORE INTO ground VALUES (?, ?)', (c, aid))
         back, new = wasteland.ground_caps(st)
@@ -938,11 +970,8 @@ class Ashfall:
         # encounters wait on recent routes, at the most remote point (and halfway, on a long back-roads run)
         expires = d + datetime.timedelta(days=wasteland.ENCOUNTER_DAYS)
         if expires > datetime.date.today() and st['far']:
-            spots = [st['far']]
-            if st['backroad_km'] >= 3:
-                mid = pts[len(pts) // 2]
-                if wasteland.dist_m(mid, st['far']) > 800:
-                    spots.append(mid)
+            # a real run stirs things up in The Ashlands: foes camp a short walk from your scout
+            spots = self._world_spots(aid, 2 if st['backroad_km'] >= 3 else 1)
             share = st['backroad_km'] / st['km'] if st['km'] else 0
             for pt in spots:
                 r = wasteland.region_of(self.map, pt)
@@ -965,7 +994,24 @@ class Ashfall:
         self._check_milestones(day)
         self._check_bounty(wk)
 
-    # -- the km wallet: real km in, travel along real roads out ----------------------------------------------
+    def _world_spots(self, seed, n, lo=500, hi=2500):
+        """n walkable spots lo..hi metres from the scout, the same every time for one seed."""
+        g, here = self.land(), tuple(self.scout())
+        r = random.Random(f'spots:{seed}')
+        out = []
+        for _ in range(200):
+            if len(out) >= n:
+                break
+            a, d = r.random() * 2 * 3.141592653589793, lo + r.random() * (hi - lo)
+            lat = here[0] + d * math.sin(a) / 110570.0
+            lon = here[1] + d * math.cos(a) / (111320.0 * math.cos(math.radians(here[0])))
+            if g and not g.effort(lat, lon):
+                continue
+            if all(wasteland.dist_m((lat, lon), q) > 400 for q in out):
+                out.append((round(lat, 6), round(lon, 6)))
+        return out
+
+    # -- the km wallet: real km in, The Ashlands out ----------------------------------------------------------
     def land(self):
         return wasteland.terrain(WWW) if self.map else None
 
@@ -977,12 +1023,12 @@ class Ashfall:
         except (TypeError, ValueError):
             bonus = 0.0
         earned += bonus
-        spent = db.execute('SELECT COALESCE(SUM(km), 0) FROM trips').fetchone()[0]
+        spent = db.execute("SELECT COALESCE(SUM(km), 0) FROM trips WHERE kind != 'old'").fetchone()[0]
         return {'km': round(max(0.0, earned - spent), 2), 'earned': round(earned, 2), 'spent': round(spent, 2), 'bonus': round(bonus, 2)}
 
     def scout(self):
-        """Where your scout stands: the end of the last trip, else the middle of your runs, else Norwich."""
-        row = self.save.db.execute('SELECT to_lat, to_lon FROM trips ORDER BY id DESC LIMIT 1').fetchone()
+        """Where your scout stands: the end of its last walk, else the world's starting town."""
+        row = self.save.db.execute("SELECT to_lat, to_lon FROM trips WHERE kind != 'old' ORDER BY id DESC LIMIT 1").fetchone()
         if row:
             return [row[0], row[1]]
         home = self._home()
@@ -1083,12 +1129,72 @@ class Ashfall:
             P = self._plan_for({'m': metres, 'cost': cost, 'pts': walked, 'to': walked[-1]})
             return self._go(P, 'walk')
 
+    def warp(self, body):
+        """Fast travel, free: to a town or beacon you have already found (they are the waypoints)."""
+        try:
+            p = self.map['by_id'][int(body.get('place'))]
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('unknown place')
+        if p['kind'] not in ('town', 'beacon'):
+            raise ValueError('Only towns and beacons are waypoints')
+        with self.lock:
+            if p['id'] not in self._found():
+                raise ValueError(f"Find {p['name']} on foot first")
+            here = self.scout()
+            with self.save.db:
+                self.save.db.execute(
+                    'INSERT INTO trips (ts, day, km, polyline, to_lat, to_lon, caps, note, kind) VALUES (?, ?, 0, ?, ?, ?, 0, ?, ?)',
+                    (now_iso(), today(), wasteland.encode_polyline([tuple(here), (p['lat'], p['lon'])]), p['lat'], p['lon'],
+                     f"warped to {p['name']}", 'warp'))
+        return {'map': self.map_state(sync=False), 'state': self.state()}
+
+    def smashed(self):
+        """Junk smashed this week, as 'i:j' keys, and Scrap Parts taken from junk today."""
+        wk = wasteland.week_key(datetime.date.today())
+        keys = json.loads(self.save.meta('junk:' + wk, '[]'))
+        return keys, int(self.save.meta('junk_parts:' + today(), 0))
+
+    def smash(self, body):
+        """Break a piece of junk next to the scout for Scrap Parts. Each piece once a week."""
+        try:
+            i, j = int(body['i']), int(body['j'])
+            at = (float(body['at'][0]), float(body['at'][1]))
+        except (KeyError, TypeError, ValueError, IndexError):
+            raise ValueError('i, j and at are needed')
+        g = self._land()
+        kx, ky = 111320.0 * math.cos(math.radians(g.n0 - (g.n0 - g.s0) / 2)), 110570.0
+        J = wasteland.junk_at(i, j, kx, ky, g)
+        if not J:
+            raise ValueError('Nothing to smash there')
+        with self.lock:
+            here = tuple(self.scout())
+            # the screen walks ahead of the App by a few seconds: allow a short walk not yet sent
+            if wasteland.dist_m(at, (J[0], J[1])) > wasteland.JUNK_REACH_M or wasteland.dist_m(here, at) > wasteland.WALK_START_M:
+                raise ValueError('Get closer to smash it')
+            keys, got = self.smashed()
+            key = f'{i}:{j}'
+            if key in keys:
+                raise ValueError('Already smashed this week')
+            kind = J[2]
+            parts = wasteland.JUNK_PARTS[wasteland.JUNK_KINDS.index(kind)]
+            if 'scrapper' in self.unlocked():
+                parts += 1
+            parts = max(0, min(parts, wasteland.JUNK_DAY_MAX - got))
+            wk = wasteland.week_key(datetime.date.today())
+            with self.save.db:
+                keys.append(key)
+                self.save.set_meta('junk:' + wk, json.dumps(keys))
+                self.save.set_meta('junk_parts:' + today(), got + parts)
+                if parts:
+                    self.save.set_meta('scrap_parts', self.save.meta('scrap_parts', 0) + parts)
+        return {'parts': parts, 'kind': kind, 'key': key, 'capped': parts == 0, 'scrap_parts': self.save.meta('scrap_parts', 0)}
+
     def _go(self, P, kind):
         """Spend the km, move the scout and pay what the way passed. Call holding self.lock."""
         if kind:
             day, t, tok = today(), P['t'], secrets.token_hex(4)
             with self.save.db:
-                last = self.save.db.execute('SELECT id, kind, ts, polyline, km FROM trips ORDER BY id DESC LIMIT 1').fetchone()
+                last = self.save.db.execute("SELECT id, kind, ts, polyline, km FROM trips WHERE kind != 'old' ORDER BY id DESC LIMIT 1").fetchone()
                 joined = (kind == 'walk' and last and last[1] == 'walk' and last[2][:10] == day
                           and time.time() - datetime.datetime.fromisoformat(last[2]).timestamp() < 900)
                 if joined:  # a joystick session keeps adding to one trail
@@ -1157,6 +1263,10 @@ class Ashfall:
         return (d.isoformat(), raw[10:].strip() or 'Race day') if wasteland.week_key(d) == wk else None
 
     def _home(self):
+        """Home: the world's starting town (caches, the bounty and the stronghold are placed around it)."""
+        p = self.map['by_id'].get(self.map.get('start')) if self.map else None
+        if p:
+            return p['lat'], p['lon']
         starts = []
         for (poly,) in self.save.db.execute('SELECT polyline FROM activities'):
             pts = wasteland.decode_polyline(poly)
@@ -1248,7 +1358,8 @@ class Ashfall:
                                                              (r, need)).fetchone():
                     self.save.db.execute('INSERT INTO milestones VALUES (?, ?, ?)', (r, need, now_iso()))
                     items = [{'type': 'card', 'id': '', 'rarity': rarity}] if rarity else []
-                    self._ledger_once(f'region:{r}:{need}', day, 'region', caps, items,
+                    src = f"region:{self.map['world']}:{r}:{need}" if self.map.get('world') else f'region:{r}:{need}'
+                    self._ledger_once(src, day, 'region', caps, items,
                                       f"+{caps} caps · {reg['name']} {need}% explored")
 
     def renown(self):
@@ -1624,6 +1735,8 @@ def make_handler(app, www=WWW):
                 '/api/travel/preview': lambda: app.travel_preview(body),
                 '/api/travel': lambda: app.travel(body),
                 '/api/walk': lambda: app.walk(body),
+                '/api/warp': lambda: app.warp(body),
+                '/api/smash': lambda: app.smash(body),
                 '/api/fight/start': lambda: app.start_fight(str(body.get('kind')), body.get('ref')),
                 '/api/fight/end': lambda: app.finish_fight(body.get('fight'), bool(body.get('won')), body.get('dealt') or 0,
                                                            str(body.get('leader', ''))[:20], int(body.get('turns') or 0),
@@ -1646,7 +1759,7 @@ def main():
     cards = load_cards()
     os.makedirs(DATA, exist_ok=True)
     app = Ashfall(HomeAssistant(), Save(os.path.join(DATA, 'ashfall.db'), cards), cards, load_options(),
-                  map_data=wasteland.load_map(WWW))
+                  map_data=wasteland.load_map(WWW), real_data=wasteland.load_real(WWW))
     srv = ThreadingHTTPServer(('0.0.0.0', PORT), make_handler(app))
     print('Ashfall listening on %d' % PORT, flush=True)
     srv.serve_forever()

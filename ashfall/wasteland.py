@@ -40,6 +40,15 @@ def load_map(www):
     return m
 
 
+def load_real(www):
+    """Real major roads (www/real.json), used only to score real runs: back roads and new ground."""
+    path = os.path.join(www, 'real.json')
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
 CELL = 0.02  # degrees, about 2 km by 1.4 km here
 
 
@@ -461,9 +470,11 @@ def training_hit(e):
 # water, built by tools/build_terrain.py): the sea and the wide Broads block you, woods and marsh cost more km
 # per km. Places, caches and the stronghold you pass are claimed as if you had run there. Back-road and
 # new-ground caps stay real-run only.
-SEA, OPEN, RUINS, HEATH, WOOD, MARSH, FORD, WATER = range(8)
-TERRAIN_NAMES = ['sea', 'open ground', 'ruins', 'heath', 'woods', 'marsh', 'shallow water', 'deep water']
-EFFORT = [None, 1.0, 1.15, 1.2, 1.4, 1.7, 2.0, None]   # wallet km per km walked; None: no way through
+# The Ashlands' ground (tools/build_world.py writes the same table into www/terrain.json, which wins)
+SEA, GRASS, RUINS, HEATH, FOREST, MARSH, SHALLOWS, DEEP, SAND, ROCK, SNOW, CLIFF, PATH = range(13)
+TERRAIN_NAMES = ['sea', 'grass', 'ruins', 'heath', 'forest', 'marsh', 'shallows', 'deep water', 'sand', 'rock',
+                 'snow', 'cliff', 'path']
+EFFORT = [None, 1.0, 1.15, 1.2, 1.4, 1.7, 2.0, None, 1.3, 1.8, 2.2, None, 0.9]  # wallet km per km; None: no way
 TRAVEL_SNAP_M = 600         # a tap in water walks to the nearest dry ground within this
 TRAVEL_MAX_KM = 60          # one tap trip at most
 TRAVEL_MIN_KM = 0.05
@@ -480,10 +491,15 @@ class Terrain:
             m = json.load(f)
         self.w0, self.s0, self.e0, self.n0 = m['bbox']
         self.dlon, self.dlat = m['dlon'], m['dlat']
+        self.names = m.get('classes') or TERRAIN_NAMES
+        self.eff = [e or None for e in m.get('effort') or EFFORT]
+        self.emin = min(e for e in self.eff if e)
+        self.emax = max(e for e in self.eff if e)
         with gzip.open(path, 'rb') as f:
             head = json.loads(f.readline())
             raw = f.read()
         self.w, self.h, self.COARSE = head['cols'], head['rows'], head['coarse']
+        self.step_m = min(WALK_STEP_M, self.dlat * 110570.0 / 3)  # a walk is checked three times a cell
         self.g = raw[:self.w * self.h]
         cw, ch = head['ccols'], head['crows']
         self._coarse = (cw, ch, [b / 50 for b in raw[self.w * self.h:self.w * self.h + cw * ch]])
@@ -492,10 +508,10 @@ class Terrain:
         x, y = int((lon - self.w0) / self.dlon), int((self.n0 - lat) / self.dlat)
         if 0 <= x < self.w and 0 <= y < self.h:
             return self.g[y * self.w + x]
-        return SEA
+        return SEA  # off the world: the sea
 
     def effort(self, lat, lon):
-        return EFFORT[self.at(lat, lon)]
+        return self.eff[self.at(lat, lon)]
 
     def snap(self, lat, lon, cap=TRAVEL_SNAP_M):
         """The nearest walkable point to (lat, lon), within cap metres, or None."""
@@ -517,7 +533,7 @@ class Terrain:
         out, metres, cost = [pts[0]], 0.0, 0.0
         for a, b in zip(pts, pts[1:]):
             d = dist_m(a, b)
-            n = max(1, int(d // WALK_STEP_M))
+            n = max(1, int(d // self.step_m))
             last = a
             for k in range(1, n + 1):
                 q = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
@@ -545,12 +561,12 @@ class Terrain:
 
     def _eff(self, c):
         x, y = c
-        return EFFORT[self.g[y * self.w + x]] if 0 <= x < self.w and 0 <= y < self.h else None
+        return self.eff[self.g[y * self.w + x]] if 0 <= x < self.w and 0 <= y < self.h else None
 
     def _line(self, a, b):
         """Wallet km of the straight walk a -> b (cells), or None if it crosses water."""
         (ax, ay), (bx, by) = a, b
-        n = max(abs(bx - ax), abs(by - ay), 1)
+        n = max(abs(bx - ax), abs(by - ay), 1) * 3  # three looks per cell crossed: no corner slips through
         kx = 111320.0 * math.cos(math.radians(52.45)) * self.dlon
         step = math.hypot((bx - ax) * kx, (by - ay) * 110570.0 * self.dlat) / n
         if not self._eff(a):
@@ -566,7 +582,7 @@ class Terrain:
     def _astar(self, s, g, ok, size, dx_m, dy_m, eff, limit):
         """A* on a grid of cells; ok(c) says a cell may be used. Returns the cells from s to g, or None."""
         import heapq
-        emin = min(e for e in EFFORT if e)
+        emin = self.emin
 
         def h(c):
             return math.hypot((c[0] - g[0]) * dx_m, (c[1] - g[1]) * dy_m) * emin
@@ -590,6 +606,8 @@ class Terrain:
                     e = eff(n)
                     if not e:
                         continue
+                    if ddx and ddy and not (eff((c[0] + ddx, c[1])) and eff((c[0], c[1] + ddy))):
+                        continue  # no cutting a corner between two blocked cells
                     nd = d + math.hypot(ddx * dx_m, ddy * dy_m) * e
                     if nd < dist.get(n, float('inf')):
                         dist[n] = nd
@@ -615,7 +633,7 @@ class Terrain:
         A, B = self._cell(a), self._cell(b)
         kx = 111320.0 * math.cos(math.radians(52.45))
         fx, fy = self.dlon * kx, self.dlat * 110570.0
-        limit = TRAVEL_MAX_KM * 1000 * max(e for e in EFFORT if e)
+        limit = TRAVEL_MAX_KM * 1000 * self.emax
         # 1. coarse blocks (about 200 m) find the corridor
         C = self.COARSE
         cw, ch, cost = self._coarse
@@ -668,3 +686,36 @@ def terrain(www):
         path, meta = os.path.join(www, 'terrain.bin.gz'), os.path.join(www, 'terrain.json')
         _TERRAIN[www] = Terrain(path, meta) if os.path.isfile(path) and os.path.isfile(meta) else None
     return _TERRAIN[www]
+
+
+# ---- junk: wrecks, crates and barrels lying about The Ashlands, smashed for Scrap Parts --------------------
+# Spread on a 120 m grid by a hash the screen repeats exactly (index.html junkAt), so both agree where junk is.
+JUNK_GRID_M = 120.0
+JUNK_REACH_M = 40          # stand this close to smash it
+JUNK_KINDS = ['crate', 'barrels', 'wreck', 'pylon', 'cart']
+JUNK_PARTS = [1, 2, 4, 3, 2]
+JUNK_DAY_MAX = 40          # Scrap Parts a day from junk at most
+
+
+def junk_hash(i, j, salt=0):
+    """A 32-bit hash of a grid square, the same in Python and JavaScript."""
+    x = ((i * 73856093) ^ (j * 19349663) ^ (salt * 83492791)) & 0xFFFFFFFF
+    x ^= x >> 13
+    x = (x * 0x5bd1e995) & 0xFFFFFFFF
+    x ^= x >> 15
+    return x
+
+
+def junk_at(i, j, kx, ky, land):
+    """The junk in grid square (i, j) of the world box (kx, ky: metres per degree), or None.
+    Returns (lat, lon, kind)."""
+    x = junk_hash(i, j)
+    if x % 100 >= 34:
+        return None
+    fx, fy = ((x >> 8) & 255) / 255.0, ((x >> 16) & 255) / 255.0
+    lat = land.n0 - (j + 0.15 + 0.7 * fy) * JUNK_GRID_M / ky
+    lon = land.w0 + (i + 0.15 + 0.7 * fx) * JUNK_GRID_M / kx
+    c = land.at(lat, lon)
+    if not land.eff[c] or c in (PATH,):
+        return None
+    return lat, lon, JUNK_KINDS[(x >> 24) % len(JUNK_KINDS)]

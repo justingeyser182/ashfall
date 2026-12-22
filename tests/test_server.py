@@ -2,6 +2,7 @@
 """Unit tests for the Ashfall App server. Run: python3 -m unittest discover tests"""
 import datetime
 import json
+import math
 import os
 import random
 import sys
@@ -68,7 +69,15 @@ def run(aid, pts, sport='Run', when='2026-12-20T14:35:18+00:00'):
             'attributes': {'activity_id': aid, 'sport_type': sport, 'polyline': wasteland.encode_polyline(pts)}}
 
 
-SWARDESTON = (52.57628, 1.24783)  # a village in the map data
+# A village in The Ashlands near the starting town, out on open ground. Tests feed "runs" through world
+# coordinates to drive the find, cache and ledger machinery the same way walks do.
+_start = MAP['by_id'][MAP['start']]
+_vill = sorted((p for p in MAP['place_list'] if p['kind'] == 'village' and not p['hidden']),
+               key=lambda p: wasteland.dist_m((p['lat'], p['lon']), (_start['lat'], _start['lon'])))[0]
+SWARDESTON = (_vill['lat'], _vill['lon'])
+VILLAGE = _vill['name']
+FAR_TOWN = max((p for p in MAP['place_list'] if p['kind'] == 'town'),
+               key=lambda p: wasteland.dist_m((p['lat'], p['lon']), (_start['lat'], _start['lon'])))
 
 
 def drop(src, items, caps=0, kind='gym-drop', uid=None):
@@ -415,7 +424,7 @@ class MapTests(unittest.TestCase):
         app.ha.entities['sensor.run'] = run('111', self.through(*SWARDESTON))
         st = app.map_state()
         name = {p['id']: p['name'] for p in MAP['place_list']}
-        self.assertIn('Swardeston', [name[int(i)] for i in st['found']])
+        self.assertIn(VILLAGE, [name[int(i)] for i in st['found']])
         finds = [x for x in app.ha.added if json.loads(x[3])['src'].startswith('map:')]
         self.assertEqual(len(finds), 1)
         desc = json.loads(finds[0][3])
@@ -454,7 +463,7 @@ class MapTests(unittest.TestCase):
         lat, lon = SWARDESTON
         app.ha.entities['sensor.run'] = run('7', self.through(lat + 0.0032, lon))  # about 350 m north
         st = app.map_state()
-        sw = [p['id'] for p in MAP['place_list'] if p['name'] == 'Swardeston'][0]
+        sw = [p['id'] for p in MAP['place_list'] if p['name'] == VILLAGE][0]
         self.assertNotIn(sw, st['found'])
         self.assertIn(sw, st['near'])
         res = app.claim(sw)
@@ -465,16 +474,16 @@ class MapTests(unittest.TestCase):
 
     def test_claim_by_phone(self):
         app = self.app()
-        sw = [p for p in MAP['place_list'] if p['name'] == 'Swardeston'][0]
+        sw = [p for p in MAP['place_list'] if p['name'] == VILLAGE][0]
         app.ha.entities['device_tracker.phone'] = {'attributes': {'latitude': 52.0, 'longitude': 1.0, 'gps_accuracy': 10}}
-        with self.assertRaisesRegex(ValueError, 'km from Swardeston'):
+        with self.assertRaisesRegex(ValueError, 'km from ' + VILLAGE):
             app.claim(sw['id'])
         app.ha.entities['device_tracker.phone'] = {'attributes': {'latitude': sw['lat'] + 0.001, 'longitude': sw['lon'],
                                                                  'gps_accuracy': 12}}
         self.assertEqual(app.claim(sw['id'])['map']['found'][sw['id']]['how'], 'phone')
 
     def test_landmark_gives_a_card_and_pathfinder_caps(self):
-        castle = [p for p in MAP['place_list'] if p['name'] == 'Norwich Castle'][0]
+        castle = [p for p in MAP['place_list'] if p['kind'] == 'fort' and not p['hidden']][0]
         plain, pf = wasteland.reward_for(castle, False, random.Random(1)), wasteland.reward_for(castle, True, random.Random(1))
         self.assertEqual(pf[0] - plain[0], wasteland.PATHFINDER_CAPS)
         self.assertEqual(plain[1][0]['type'], 'card')
@@ -560,13 +569,13 @@ class QuestTests(unittest.TestCase):
         self.go(app, 'a', self.through(52.9, 1.1, 0.005))  # sets home
         W = app._week(WEEK)
         lat, lon = SWARDESTON
-        W['caches'] = [{'n': 0, 'lat': lat, 'lon': lon, 'near': 'Swardeston', 'region': 0, 'hint': [lat, lon], 'r': 400}]
+        W['caches'] = [{'n': 0, 'lat': lat, 'lon': lon, 'near': VILLAGE, 'region': 0, 'hint': [lat, lon], 'r': 400}]
         app._week_save(WEEK, W)
         st = self.go(app, 'b', self.through(*SWARDESTON))
         self.assertTrue(st['week']['caches'][0]['found'])
         item = srcs(app, 'run:b')[0]
         self.assertTrue(any(i['type'] == 'card' for i in item['items']))
-        self.assertIn('cache near Swardeston', item['note'] + app.ha.added[-1][1] + json.dumps(item))
+        self.assertIn('cache near ' + VILLAGE, item['note'] + app.ha.added[-1][1] + json.dumps(item))
 
     def test_raid_training_hits_stop_short_and_a_duel_lands_the_blow(self):
         day = TODAY.isoformat()
@@ -645,7 +654,7 @@ class QuestTests(unittest.TestCase):
             for pid in ids:
                 app.save.db.execute('INSERT INTO discoveries VALUES (?, ?, ?, ?, ?)', (pid, server.now_iso(), 'test', None, 0))
             app._check_milestones(TODAY.isoformat())
-        self.assertEqual(len(srcs(app, 'region:0:10')), 1)
+        self.assertEqual(len(srcs(app, f"region:{MAP['world']}:0:10")), 1)
         self.assertEqual(app.discount(), 2 * len(towns))
         self.assertLess(app.price('scrap_crate'), price)
 
@@ -794,7 +803,7 @@ class TravelTests(unittest.TestCase):
         self.assertEqual(st['wallet']['km'], 0)
         self.assertTrue(st['travel']['on'])
         with self.assertRaisesRegex(ValueError, 'run more'):
-            app.travel({'lat': SWARDESTON[0] + 0.03, 'lon': SWARDESTON[1]})
+            app.travel({'place': FAR_TOWN['id']})
         st = self.ran(app)
         self.assertAlmostEqual(st['wallet']['km'], st['runs'][0]['km'], places=1)
         self.assertGreater(st['wallet']['km'], 3)
@@ -870,19 +879,106 @@ class TravelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not start'):
             app.walk({'pts': [(here[0] + 0.05, here[1]), (here[0] + 0.06, here[1])]})
         g = LAND
-        walked, metres, cost = g.walk([(52.6, 1.70), (52.6, 1.80)])  # out to sea from Yarmouth: stops at the beach
-        self.assertLess(walked[-1][1], 1.76)
+        s0 = (_start['lat'], _start['lon'])
+        walked, metres, cost = g.walk([s0, (s0[0], MAP['bbox'][2] + 0.02)])  # due east, out to sea: stops at the shore
+        self.assertLess(walked[-1][1], MAP['bbox'][2])
         self.assertGreater(metres, 100)
-        walked, metres, cost = g.walk([(52.55, 1.0), (52.55, 1.2)], budget_km=1.0)  # the budget stops a walk
+        walked, metres, cost = g.walk([s0, (s0[0], s0[1] - 0.03)], budget_km=1.0)  # the budget stops a walk
         self.assertLessEqual(cost, 1.0 + 1e-6)
         self.assertLess(metres, 1000.1)
 
     def test_tap_walks_go_round_deep_water(self):
         g = LAND
-        self.assertEqual(g.at(52.9, 1.9), wasteland.SEA)
-        t = g.trip((52.6309, 1.2974), (52.5765, 1.3436))  # Norwich to Poringland
-        self.assertTrue(5000 < t['m'] < 9000)
+        W_, S_, E_, N_ = MAP['bbox']
+        self.assertEqual(g.at(N_ - 0.001, W_ + 0.001), wasteland.SEA)  # the corners are open sea
+        s0 = (_start['lat'], _start['lon'])
+        straight = wasteland.dist_m(s0, SWARDESTON)
+        t = g.trip(s0, SWARDESTON)  # the starting town to the nearest village
+        self.assertTrue(straight * 0.9 < t['m'] < straight * 3 + 500)
         for a, b in zip(t['pts'], t['pts'][1:]):
             self.assertIsNotNone(g._line(g._cell(a), g._cell(b)))
         with self.assertRaisesRegex(ValueError, 'open water'):
-            g.trip((52.6309, 1.2974), (52.9, 1.95))
+            g.trip(s0, (N_ - 0.001, W_ + 0.001))
+
+
+@unittest.skipUnless(MAP.get('world'), 'no world in this checkout')
+class WorldTests(unittest.TestCase):
+    """The Ashlands: a made-up world the wallet walks you around, with waypoints and junk to smash."""
+    def app(self, **kw):
+        app = make_app([], **dict({'activity_entity': 'sensor.run', 'bonus_km': 20}, **kw))
+        return app
+
+    def test_the_scout_starts_in_the_starting_town_and_real_runs_find_nothing_there(self):
+        app = self.app()
+        st = app.map_state(sync=False)
+        self.assertEqual(st['world']['id'], MAP['world'])
+        self.assertLess(wasteland.dist_m(tuple(st['scout']), (_start['lat'], _start['lon'])), 1)
+        app.ha.entities['sensor.run'] = run('real', [(52.6, 1.25), (52.62, 1.27)])  # a run in Norfolk
+        app.sync_routes(force=True)
+        st = app.map_state(sync=False)
+        self.assertEqual(st['found'], {})
+        self.assertGreater(st['wallet']['earned'], 20)  # but it fills the wallet
+
+    def test_a_real_run_sets_an_encounter_near_the_scout_in_the_world(self):
+        app = self.app()
+        app.ha.entities['sensor.run'] = recent_run('r1', [(52.6, 1.25 + i * 0.003) for i in range(30)])
+        app.sync_routes(force=True)
+        st = app.map_state(sync=False)
+        self.assertTrue(st['encounters'])
+        for e in st['encounters']:
+            d = wasteland.dist_m((e['lat'], e['lon']), tuple(st['scout']))
+            self.assertTrue(400 < d < 2600, d)
+
+    def test_warp_only_to_found_waypoints(self):
+        app = self.app()
+        town = FAR_TOWN
+        with self.assertRaisesRegex(ValueError, 'on foot first'):
+            app.warp({'place': town['id']})
+        with app.save.db:
+            app.save.db.execute('INSERT INTO discoveries VALUES (?, ?, ?, ?, ?)', (town['id'], server.now_iso(), 'test', None, 0))
+        before = app.wallet()['km']
+        st = app.warp({'place': town['id']})['map']
+        self.assertLess(wasteland.dist_m(tuple(st['scout']), (town['lat'], town['lon'])), 1)
+        self.assertEqual(st['wallet']['km'], before)  # free
+        with self.assertRaisesRegex(ValueError, 'waypoints'):
+            app.warp({'place': SWARDESTON and _vill['id']})
+
+    def test_smash_junk_next_to_the_scout_once_a_week(self):
+        app = self.app()
+        g = LAND
+        kx, ky = 111320.0 * math.cos(math.radians(g.n0 - (g.n0 - g.s0) / 2)), 110570.0
+        here = tuple(app.scout())
+        i0 = int((here[1] - g.w0) * kx / wasteland.JUNK_GRID_M)
+        j0 = int((g.n0 - here[0]) * ky / wasteland.JUNK_GRID_M)
+        near = None
+        for r in range(1, 4):
+            for i in range(i0 - r, i0 + r + 1):
+                for j in range(j0 - r, j0 + r + 1):
+                    J = wasteland.junk_at(i, j, kx, ky, g)
+                    if J and wasteland.dist_m(here, J[:2]) < wasteland.WALK_START_M:
+                        near = (i, j, J)
+                        break
+                if near:
+                    break
+            if near:
+                break
+        self.assertTrue(near, 'no junk near the start')
+        i, j, J = near
+        parts0 = app.save.meta('scrap_parts', 0)
+        r = app.smash({'i': i, 'j': j, 'at': [J[0], J[1]]})
+        self.assertGreater(r['parts'], 0)
+        self.assertEqual(app.save.meta('scrap_parts', 0), parts0 + r['parts'])
+        with self.assertRaisesRegex(ValueError, 'Already'):
+            app.smash({'i': i, 'j': j, 'at': [J[0], J[1]]})
+        with self.assertRaisesRegex(ValueError, 'closer'):
+            app.smash({'i': i, 'j': j, 'at': [J[0] + 0.01, J[1]]})
+
+    def test_moving_to_the_world_refunds_old_map_trips(self):
+        app = make_app([], activity_entity='sensor.run')
+        with app.save.db:
+            app.save.db.execute("INSERT INTO trips (ts, day, km, polyline, to_lat, to_lon, caps, note, kind) "
+                                "VALUES ('x', '2026-12-01', 5, '', 52.6, 1.3, 0, '', 'trip')")
+            app.save.set_meta('world', 'norfolk')
+        app2 = server.Ashfall(app.ha, app.save, CARDS, app.opts, rng=random.Random(1), map_data=MAP)
+        self.assertEqual(app2.wallet()['spent'], 0)
+        self.assertLess(wasteland.dist_m(tuple(app2.scout()), (_start['lat'], _start['lon'])), 1)
