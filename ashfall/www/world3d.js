@@ -254,6 +254,47 @@ function buildOcean() {
 
 // ---- places: towns, villages and landmarks, built when their ground is explored -------------------------------
 const placeGroups = new Map();
+// ---- solids: what the scout can't walk through ------------------------------------------------------------------
+// Each built place keeps its walls, houses and towers as boxes (turned by rot) and circles, in world metres.
+const solids = new Map();   // place id -> [{x, z, r} | {x, z, hw, hd, c, s}]
+let solidList = null;       // the shapes being built for one place
+const solidBox = (x, z, hw, hd, rot = 0) => solidList && solidList.push({ x, z, hw, hd, c: Math.cos(rot), s: Math.sin(rot) });
+const solidRound = (x, z, r) => solidList && solidList.push({ x, z, r });
+// how far a circle of radius rad at (x, z) sinks into a shape, and the way out (null when clear)
+function sink(q, x, z, rad) {
+  const dx = x - q.x, dz = z - q.z;
+  if (q.r !== undefined) { const d = Math.hypot(dx, dz), p = q.r + rad - d; return p > 0 ? { p, nx: d ? dx / d : 1, nz: d ? dz / d : 0 } : null; }
+  // into the box's own frame (three.js turns by rot about y: x' = x cos - z sin, z' = x sin + z cos)
+  const lx = dx * q.c - dz * q.s, lz = dx * q.s + dz * q.c;
+  const px = q.hw + rad - Math.abs(lx), pz = q.hd + rad - Math.abs(lz);
+  if (px <= 0 || pz <= 0) return null;
+  if (px < pz) { const sx = Math.sign(lx) || 1; return { p: px, nx: sx * q.c, nz: -sx * q.s }; }
+  const sz = Math.sign(lz) || 1; return { p: pz, nx: sz * q.s, nz: sz * q.c };
+}
+function* nearSolids(x, z) {
+  for (const [id, list] of solids) { const p = byId.get(id); if (!p || Math.abs(p.x - x) > 260 || Math.abs(p.z - z) > 260) continue; yield* list; }
+}
+const byId = new Map();
+// is a scout of radius rad at (x, z) inside anything?
+AW.blocked = (x, z, rad = 1) => { for (const q of nearSolids(x, z)) if (sink(q, x, z, rad)) return true; return false; };
+// a step from (x0, z0) to (x1, z1): slides along walls instead of stopping dead; returns where it ends
+AW.slide = (x0, z0, x1, z1, rad = 1) => {
+  if (AW.blocked(x0, z0, rad)) return [x1, z1];             // already inside (an old save, a tap trip): let it walk out
+  if (!AW.blocked(x1, z1, rad)) return [x1, z1];
+  if (!AW.blocked(x1, z0, rad)) return [x1, z0];
+  if (!AW.blocked(x0, z1, rad)) return [x0, z1];
+  return [x0, z0];
+};
+// pushes a point out of anything it sits in: tap trips follow the App's path, which knows nothing of houses
+AW.push = (x, z, rad = 1) => {
+  for (let it = 0; it < 4; it++) {
+    let hit = null;
+    for (const q of nearSolids(x, z)) { const h = sink(q, x, z, rad); if (h && (!hit || h.p > hit.p)) hit = h; }
+    if (!hit) break;
+    x += hit.nx * (hit.p + 0.01); z += hit.nz * (hit.p + 0.01);
+  }
+  return [x, z];
+};
 const WALL = ['#b8a080', '#a8907a', '#c8b090', '#9a8a7a', '#b09070', '#8a9a8a'], ROOF = ['#a8483a', '#8a5a3a', '#6a6a6a', '#9a6a3a', '#7a4a3a'];
 function okSite(x, z) { const k = cellC(Math.floor(x / G.cx), Math.floor(z / G.cz)); return G.effort[k] > 0 && cellD(Math.floor(x / G.cx), Math.floor(z / G.cz)) === 0; }
 function base(x, z, r) { return Math.min(groundAt(x - r, z - r), groundAt(x + r, z - r), groundAt(x - r, z + r), groundAt(x + r, z + r), groundAt(x, z)); }
@@ -265,7 +306,7 @@ function withInk(grp, mesh, w = 0.06) {
 function house(grp, x, z, r, ruined) {
   const w = 6 + r() * 6, d = 6 + r() * 5, h = 4 + r() * 5, rot = r() * Math.PI, y = base(x, z, Math.max(w, d) / 2);
   const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h + 3, d), mat(WALL[Math.floor(r() * WALL.length)]));
-  wall.position.set(x, y + (h + 3) / 2 - 3, z); wall.rotation.y = rot; withInk(grp, wall);
+  wall.position.set(x, y + (h + 3) / 2 - 3, z); wall.rotation.y = rot; withInk(grp, wall); solidBox(x, z, w / 2, d / 2, rot);
   if (!ruined) {
     const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.01, Math.max(w, d) * 0.62, 3.5, 4, 1), mat(ROOF[Math.floor(r() * ROOF.length)]));
     roof.position.set(x, y + h + 1.75, z); roof.rotation.y = rot + Math.PI / 4; roof.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d)); withInk(grp, roof);
@@ -275,13 +316,14 @@ function house(grp, x, z, r, ruined) {
   }
 }
 function tower(grp, x, z, h, rad, col, top) {
-  const y = base(x, z, rad);
+  const y = base(x, z, rad); solidRound(x, z, rad);
   const t = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.8, rad, h + 3, 7), mat(col)); t.position.set(x, y + h / 2 - 1.5, z); withInk(grp, t);
   if (top) { const c = new THREE.Mesh(new THREE.ConeGeometry(rad * 1.2, rad * 1.6, 7), mat(top)); c.position.set(x, y + h + rad * 0.8, z); withInk(grp, c); }
   return y + h;
 }
 function buildPlace(p) {
   const grp = new THREE.Group(), r = rng(p.id * 7919), x0 = p.x, z0 = p.z;
+  solidList = [];
   const spread = (n, rad, f) => { for (let k = 0, tries = 0; k < n && tries < n * 6; tries++) { const a = r() * 6.283, d = rad * Math.sqrt(r()), x = x0 + Math.cos(a) * d, z = z0 + Math.sin(a) * d; if (okSite(x, z)) { f(x, z); k++; } } };
   if (p.kind === 'town') {
     spread(20, 115, (x, z) => { if (Math.hypot(x - x0, z - z0) > 22) house(grp, x, z, r, r() < 0.35); });  // the square stays open
@@ -294,6 +336,7 @@ function buildPlace(p) {
       const a = k * Math.PI / 2, gap = r() < 0.5;
       const wall = new THREE.Mesh(new THREE.BoxGeometry(gap ? S * 1.1 : S * 2, 7, 2.5), mat('#8a7a68'));
       wall.position.set(x0 + Math.cos(a) * S - (gap ? Math.sin(a) * S * 0.45 : 0), y + 2, z0 + Math.sin(a) * S + (gap ? Math.cos(a) * S * 0.45 : 0)); wall.rotation.y = -a + Math.PI / 2; withInk(grp, wall);
+      solidBox(wall.position.x, wall.position.z, (gap ? S * 1.1 : S * 2) / 2, 1.25, wall.rotation.y);
       tower(grp, x0 + Math.cos(a + Math.PI / 4) * S * 1.41, z0 + Math.sin(a + Math.PI / 4) * S * 1.41, 12, 4, '#7a6a5a', '#5a4a3a');
     }
   } else if (p.kind === 'beacon') {
@@ -302,29 +345,31 @@ function buildPlace(p) {
     const fire = new THREE.Mesh(new THREE.IcosahedronGeometry(2.6, 0), glowMat(0xffa030)); fire.position.set(x0, top + 3.2, z0); fire.userData.flicker = true; grp.add(fire);
   } else if (p.kind === 'wild') {
     const y = base(x0, z0, 16);
-    for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283, s = new THREE.Mesh(new THREE.BoxGeometry(2.2, 6 + r() * 4, 1.4), mat('#8a8a80')); s.position.set(x0 + Math.cos(a) * 15, y + 2.5, z0 + Math.sin(a) * 15); s.rotation.set(r() * 0.15, -a, r() * 0.15); withInk(grp, s); }
+    for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283, s = new THREE.Mesh(new THREE.BoxGeometry(2.2, 6 + r() * 4, 1.4), mat('#8a8a80')); s.position.set(x0 + Math.cos(a) * 15, y + 2.5, z0 + Math.sin(a) * 15); s.rotation.set(r() * 0.15, -a, r() * 0.15); withInk(grp, s); solidRound(s.position.x, s.position.z, 1.2); }
   } else if (p.kind === 'spot') {
     const y = base(x0, z0, 5);
-    const ped = new THREE.Mesh(new THREE.BoxGeometry(7, 3, 7), mat('#8a7a6a')); ped.position.set(x0, y + 1, z0); withInk(grp, ped);
+    const ped = new THREE.Mesh(new THREE.BoxGeometry(7, 3, 7), mat('#8a7a6a')); ped.position.set(x0, y + 1, z0); withInk(grp, ped); solidBox(x0, z0, 3.5, 3.5);
     const st = new THREE.Mesh(new THREE.OctahedronGeometry(3.2, 0), mat('#c8a05a')); st.position.set(x0, y + 8, z0); st.scale.set(0.7, 1.6, 0.7); st.userData.spin = true; withInk(grp, st);
   } else if (p.kind === 'air') {
     const y = base(x0, z0, 20);
-    const hangar = new THREE.Mesh(new THREE.CylinderGeometry(12, 12, 30, 12, 1, false, 0, Math.PI), mat('#8a9098')); hangar.rotation.set(0, 0, Math.PI / 2); hangar.position.set(x0 - 18, y, z0); withInk(grp, hangar);
+    const hangar = new THREE.Mesh(new THREE.CylinderGeometry(12, 12, 30, 12, 1, false, 0, Math.PI), mat('#8a9098')); hangar.rotation.set(0, 0, Math.PI / 2); hangar.position.set(x0 - 18, y, z0); withInk(grp, hangar); solidBox(x0 - 18, z0, 15, 12); solidRound(x0 + 14, z0 + 6, 2);
     const body = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.2, 18, 8), mat('#b0b8b0')); body.rotation.set(0, 0.5, Math.PI / 2 - 0.1); body.position.set(x0 + 14, y + 1.5, z0 + 6); withInk(grp, body);
     const wing = new THREE.Mesh(new THREE.BoxGeometry(4, 0.5, 22), mat('#a0a8a0')); wing.rotation.set(0.15, 0.5, 0); wing.position.set(x0 + 14, y + 1.4, z0 + 6); withInk(grp, wing);
   } else if (p.kind === 'rail') {
     const y = base(x0, z0, 30), rot = r() * Math.PI;
     const g2 = new THREE.Group(); g2.position.set(x0, y, z0); g2.rotation.y = rot; grp.add(g2);
     for (const s of [-1.2, 1.2]) { const rl = new THREE.Mesh(new THREE.BoxGeometry(80, 0.4, 0.3), mat('#5a5a5a')); rl.position.set(0, 0.3, s); g2.add(rl); }
-    for (let k = 0; k < 3; k++) { const w = new THREE.Mesh(new THREE.BoxGeometry(10, 4, 3.6), mat(['#8a4a3a', '#6a6a5a', '#4a5a6a'][k])); w.position.set(-14 + k * 12, 2.6, 0); w.rotation.z = k === 2 ? 0.25 : 0; withInk(g2, w); }
+    for (let k = 0; k < 3; k++) { const w = new THREE.Mesh(new THREE.BoxGeometry(10, 4, 3.6), mat(['#8a4a3a', '#6a6a5a', '#4a5a6a'][k])); w.position.set(-14 + k * 12, 2.6, 0); w.rotation.z = k === 2 ? 0.25 : 0; withInk(g2, w);
+      const lx = -14 + k * 12; solidBox(x0 + lx * Math.cos(rot), z0 - lx * Math.sin(rot), 5, 1.8, rot); }
     const plat = new THREE.Mesh(new THREE.BoxGeometry(30, 1.2, 5), mat('#9a8a7a')); plat.position.set(4, 0.6, 5); withInk(g2, plat);
   }
   if (p.hidden) { // a found hidden cache: a cairn with a glow
-    const y = base(x0, z0, 2);
+    const y = base(x0, z0, 2); solidRound(x0, z0, 1.4);
     for (let k = 0; k < 4; k++) { const s = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4 - k * 0.25, 0), mat('#8a8278')); s.position.set(x0, y + 0.8 + k * 1.6, z0); withInk(grp, s); }
     const gl = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), glowMat(0xffe14a)); gl.position.set(x0, y + 8, z0); gl.userData.spin = true; grp.add(gl);
   }
   scene.add(grp);
+  solids.set(p.id, solidList); solidList = null;
   return grp;
 }
 
@@ -488,7 +533,7 @@ AW.init = o => {
     if (run) G.bridges.push([run.a[0], run.a[1], run.b[0], run.b[1], run.y + 0.6, rd.major ? 6 : 4.5]);
   }
   FOGU.uFogK.value = 1 / G.size;
-  AW.places = o.places;
+  AW.places = o.places; byId.clear(); for (const p of o.places) byId.set(p.id, p);
   buildOcean();
   AW.ready = true;
 };
@@ -550,7 +595,7 @@ AW.frame = f => {
       const near = Math.hypot(p.x - f.x, p.z - f.z) < reach + 300;
       const on = near && (f.found.has(p.id) || (!p.hidden && explored(p.x, p.z) > 0.5));
       if (on && !placeGroups.has(p.id)) placeGroups.set(p.id, buildPlace(p));
-      else if (!on && placeGroups.has(p.id)) { const g = placeGroups.get(p.id); scene.remove(g); g.traverse(q => q.geometry && q.geometry.dispose()); placeGroups.delete(p.id); }
+      else if (!on && placeGroups.has(p.id)) { const g = placeGroups.get(p.id); scene.remove(g); g.traverse(q => q.geometry && q.geometry.dispose()); placeGroups.delete(p.id); solids.delete(p.id); }
     }
   }
   refreshJunk(f.x, f.z);

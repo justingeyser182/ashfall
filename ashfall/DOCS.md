@@ -73,7 +73,8 @@ rusting port, rivers with plank bridges, ten regions, 121 towns, villages and la
 - **The JOURNAL** opens the side panel: this week (raid, bounty, caches, encounters, your last run) and the
   regions with their bosses.
 - **The ground** costs wallet km for each km walked, and slows the scout the same way. The sea, deep water and
-  cliffs block the way; paths are quickest.
+  cliffs block the way; paths are quickest. Houses, walls, towers and standing stones are solid: the scout
+  slides along them and has to walk round, through a fort's gate or along a town's streets.
 
   | Ground | Cost per km |
   |---|---|

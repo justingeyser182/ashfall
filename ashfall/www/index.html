@@ -1803,6 +1803,10 @@ function walkTick() {
         if (ok(nx, jw.pos[1])) ny = jw.pos[1]; else if (ok(jw.pos[0], ny)) nx = jw.pos[0];
         else { nx = jw.pos[0]; ny = jw.pos[1]; if (now - jw.bump > 1.5) { wl.msg = terAt(jw.pos[0] + ux * 60, jw.pos[1] + uy * 60) === 0 ? 'The sea: no way through' : 'Deep water: find a way round'; jw.bump = now; } }
       }
+      if (W3 && W3.slide) { // houses, walls and towers: slide along them
+        const a = toLocal(jw.pos[0], jw.pos[1]), b = W3.slide(a[0], a[1], ...toLocal(nx, ny), 1.2);
+        [nx, ny] = fromLocal(b[0], b[1]);
+      }
       const moved = Math.hypot(nx - jw.pos[0], ny - jw.pos[1]);
       if (moved > 0) {
         let c = moved * (EFFORT[terAt(nx, ny)] || 1) / 1000;
@@ -2325,7 +2329,7 @@ function drawWorld() {
   walkTick();
   if (wv.jy > 0) { wv.jv -= 32 * dt; wv.jy = Math.max(0, wv.jy + wv.jv * dt); if (wv.jy === 0) wv.jv = 0; }
   if (wl.st !== wv.stRef) { wv.stRef = wl.st; worldSync(); }
-  const me = heroLocal();
+  let me = heroLocal();
   if (!me) { A.outlinedText(g, 'Finding your scout...', 640, 360, 26, '#fff3dc', 'center', FONT, A.INK, 5); button(WB.back, 'BACK', '#6a5a4a', true, false, 20); return; }
   // which way the scout faces, and whether it is walking
   if (wv.lastPos) {
@@ -2343,6 +2347,7 @@ function drawWorld() {
   // the planned trip, drawn on the ground
   const pre = wl.trip && wl.trip.pre;
   if ((pre || null) !== wv.planRef) { wv.planRef = pre || null; W3.setPlan(pre ? pre.pts.map(q => toLocal(q[0], q[1])) : null); }
+  if (wl.anim && !jw.pos) me = W3.push(me[0], me[1], 1.2); // a tap trip skirts round the houses in its way
   W3.frame({ x: me[0], z: me[1], heading: wv.heading, moving: wv.moving, sprint: jw.sprint, jump: wv.jy, yaw: wv.yaw, pitch: wv.pitch, dist: wv.dist, found: foundSet(), dt, t: now });
   // names over places, and over foe camps
   const labels = [];
